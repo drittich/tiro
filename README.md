@@ -88,7 +88,7 @@ The first time you choose Local, download a model with one click. Both are 8-bit
 
 Downloads show progress, can be cancelled and resumed, and are checked against a pinned SHA-256. You can delete either model to free disk space. While the chosen model isn't downloaded, Tiro won't start recording.
 
-Tiro runs the model on the GPU with the most free memory that has room for it, preferring a discrete GPU, and Settings shows which. Any GPU with a Vulkan driver works: NVIDIA's proprietary driver, or Mesa for AMD and Intel. If no GPU has room, for example while a game is using it, Tiro runs on the CPU instead. On the CPU, transcription can fall behind during a Meeting and finish after the Meeting ends, but no audio is lost.
+Tiro runs the model on the GPU with the most free memory that has room for it, preferring a discrete GPU, and Settings shows which. Any GPU with a Vulkan driver works: NVIDIA's proprietary driver, or Mesa for AMD and Intel. If no GPU has room, for example while a game is using it, Tiro runs on the CPU instead. On the CPU, transcription is slower than the Meeting, so the Transcript and Summary arrive after it ends: with `large-v3-turbo` on a 12-core machine, roughly 40–50 minutes after a one-hour Meeting. Chunks wait in a queue, so no audio is lost.
 
 Tiro never falls back to the cloud. If local transcription fails, the Chunks stay on disk and **Retry failed Chunks** tries again with whichever mode is selected then.
 

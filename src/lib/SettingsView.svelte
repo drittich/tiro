@@ -363,7 +363,8 @@
                   {:else}
                     No usable GPU was found, so this runs on the CPU.
                   {/if}
-                  Transcription may fall behind during Meetings and finish after the Meeting ends.
+                  The CPU is slower than the Meeting, so the Transcript and Summary arrive after it ends: with
+                  large-v3-turbo, roughly 40–50 minutes after a one-hour Meeting.
                 </p>
               {/if}
             </div>
