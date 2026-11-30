@@ -1,14 +1,38 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { ask } from "@tauri-apps/plugin-dialog";
-  import { api, EVENTS, formatUsd, type Microphone, type SettingsView, type SpendSummary, type Theme, type UpdateStatus } from "./api";
+  import {
+    api,
+    EVENTS,
+    formatGb,
+    formatMemory,
+    formatUsd,
+    type LocalModelId,
+    type LocalModelView,
+    type LocalStatus,
+    type Microphone,
+    type SettingsView,
+    type SpendSummary,
+    type Theme,
+    type Transcription,
+    type UpdateStatus,
+  } from "./api";
   import { applyAppearance, BUNDLED_FONTS } from "./appearance";
 
   // ZDR-eligible models from the spike (issue 01). Any OpenRouter transcription model ID can be typed in.
   const KNOWN_MODELS = ["elevenlabs/scribe-v2", "openai/whisper-large-v3-turbo", "deepgram/nova-3", "assemblyai/universal-3-6-pro"];
 
+  const LOCAL_MODELS: Record<LocalModelId, string> = {
+    "large-v3-turbo": "Fast, and nearly as accurate. The default.",
+    "large-v3": "More accurate, but slower and about twice the size.",
+  };
+
   let view = $state<SettingsView | null>(null);
+  let transcription = $state<Transcription>("cloud");
   let sttModel = $state("");
+  let localModel = $state<LocalModelId>("large-v3-turbo");
+  let local = $state<LocalStatus | null>(null);
+  let localProblem = $state<string | null>(null);
   let mic = $state("");
   let microphones = $state<Microphone[]>([]);
   let apiKey = $state("");
@@ -36,7 +60,7 @@
   // Everything the Save button writes, so the save bar can tell when something has changed.
   const snapshot = () =>
     JSON.stringify([
-      sttModel, mic, displayName, summaryModel, embeddingModel, askModel, summaryPrompt, autostart, textFont, textSize, notesFont, notesSize, theme,
+      transcription, sttModel, localModel, mic, displayName, summaryModel, embeddingModel, askModel, summaryPrompt, autostart, textFont, textSize, notesFont, notesSize, theme,
     ]);
   let saved = $state("");
   const dirty = $derived(view !== null && (apiKey !== "" || snapshot() !== saved));
@@ -45,7 +69,9 @@
   $effect(() => {
     api.getSettings().then((v) => {
       view = v;
+      transcription = v.transcription;
       sttModel = v.sttModel;
+      localModel = v.localModel;
       mic = v.mic ?? "";
       displayName = v.displayName;
       summaryModel = v.summaryModel;
@@ -73,6 +99,46 @@
     const unlisten = listen(EVENTS.spend, loadSpend);
     return () => void unlisten.then((f) => f());
   });
+
+  const loadLocal = () =>
+    api
+      .localStatus()
+      .then((l) => (local = l))
+      .catch((e) => (localProblem = String(e)));
+
+  // Lists the GPUs when Settings opens, and follows downloads as they run.
+  $effect(() => {
+    loadLocal();
+    const unlisten = listen(EVENTS.localModels, loadLocal);
+    return () => void unlisten.then((f) => f());
+  });
+
+  // Free GPU memory changes as other apps run: look again whenever Local is chosen.
+  $effect(() => {
+    if (transcription === "local") loadLocal();
+  });
+
+  const selectedLocal = $derived(local?.models.find((m) => m.id === localModel) ?? null);
+  /** A GPU that is there but lacks room for the selected model, such as one a game is using. */
+  const busyGpu = $derived(selectedLocal && !selectedLocal.device ? ([...(local?.gpus ?? [])].sort((a, b) => b.free - a.free)[0] ?? null) : null);
+
+  async function localAction(action: () => Promise<void>) {
+    localProblem = null;
+    try {
+      await action();
+    } catch (e) {
+      localProblem = String(e);
+    }
+    await loadLocal();
+  }
+
+  async function deleteModel(model: LocalModelView) {
+    const accepted = await ask(
+      `Delete ${model.id} (${formatGb(model.size)})? Local transcription can't record with it until it is downloaded again.`,
+      { title: "Delete local model?", kind: "warning", okLabel: "Delete", cancelLabel: "Keep" },
+    );
+    if (accepted) await localAction(() => api.deleteLocalModel(model.id));
+  }
 
   const loadUpdates = () => api.updateStatus().then((u) => (updates = u));
 
@@ -141,7 +207,7 @@
     event.preventDefault();
     message = null;
     try {
-      await api.saveSettings(sttModel, mic || null, apiKey || null);
+      await api.saveSettings(transcription, sttModel, localModel, mic || null, apiKey || null);
       await api.saveSummarySettings(summaryModel, summaryPrompt, displayName, embeddingModel, askModel);
       await api.setAutostart(autostart);
       view = await api.saveAppearance({ textFont, textSize, notesFont, notesSize, theme });
@@ -202,6 +268,109 @@
         </div>
       </section>
 
+      <section class="card" aria-labelledby="s-transcription">
+        <header>
+          <h2 id="s-transcription">Transcription</h2>
+          <p>Where each Chunk of a Meeting's audio is turned into text. "Retry failed Chunks" uses this choice too.</p>
+        </header>
+        <div class="modes" role="radiogroup" aria-label="Transcribe">
+          <label class="mode">
+            <input type="radio" name="transcription" value="cloud" bind:group={transcription} />
+            <span class="text">
+              <span class="label">Cloud</span>
+              <span class="hint">OpenRouter, with zero-data-retention providers only. About $0.22 per hour of audio.</span>
+            </span>
+          </label>
+          <label class="mode">
+            <input type="radio" name="transcription" value="local" bind:group={transcription} />
+            <span class="text">
+              <span class="label">Local</span>
+              <span class="hint">Whisper on this machine. Free, and no audio leaves it.</span>
+            </span>
+          </label>
+        </div>
+
+        {#if transcription === "cloud"}
+          <div class="field">
+            <label for="model">Speech-to-text model</label>
+            <input id="model" class="mono" list="models" bind:value={sttModel} autocomplete="off" spellcheck="false" />
+            <datalist id="models">
+              {#each KNOWN_MODELS as model}<option value={model}></option>{/each}
+            </datalist>
+            <p class="hint">Any OpenRouter transcription model ID. Uses the API key under OpenRouter.</p>
+          </div>
+        {:else}
+          <div class="field">
+            <span class="label" id="local-models">Model</span>
+            <div class="models" role="radiogroup" aria-labelledby="local-models">
+              {#each local?.models ?? [] as model (model.id)}
+                <div class="model">
+                  <label class="pick">
+                    <input type="radio" name="local-model" value={model.id} bind:group={localModel} />
+                    <span class="text">
+                      <span class="label mono">{model.id}</span>
+                      <span class="hint">
+                        {LOCAL_MODELS[model.id]}
+                        {formatGb(model.size)}{model.state === "ready" ? ", downloaded" : ""}.
+                        {#if model.id === "large-v3" && !model.device}<strong class="slow">Very slow on the CPU.</strong>{/if}
+                      </span>
+                    </span>
+                  </label>
+                  <div class="actions">
+                    {#if model.state === "downloading"}
+                      <button type="button" onclick={() => localAction(() => api.cancelLocalDownload(model.id))}>Cancel</button>
+                    {:else if model.state === "ready"}
+                      <button type="button" onclick={() => deleteModel(model)}>Delete</button>
+                    {:else}
+                      <button type="button" onclick={() => localAction(() => api.downloadLocalModel(model.id))}>
+                        {model.state === "partial" ? "Resume download" : "Download"}
+                      </button>
+                      {#if model.state === "partial"}
+                        <button type="button" class="link" onclick={() => deleteModel(model)}>Discard</button>
+                      {/if}
+                    {/if}
+                  </div>
+                  {#if model.state === "downloading" || model.state === "partial"}
+                    <div class="progress">
+                      <progress max={model.size} value={model.downloaded}></progress>
+                      <span>{formatGb(model.downloaded)} of {formatGb(model.size)}</span>
+                    </div>
+                  {/if}
+                  {#if model.problem}<p class="problem">{model.problem}</p>{/if}
+                </div>
+              {/each}
+            </div>
+            {#if localProblem}<p class="problem">{localProblem}</p>{/if}
+          </div>
+
+          {#if selectedLocal && selectedLocal.state !== "ready"}
+            <p class="callout warn" role="status">
+              Local can't record until {selectedLocal.id} is downloaded. Download it above, or choose Cloud.
+            </p>
+          {/if}
+
+          {#if selectedLocal}
+            <div class="field">
+              <span class="label">Runs on</span>
+              {#if selectedLocal.device}
+                <p class="device">{selectedLocal.device.name} · {formatMemory(selectedLocal.device.total)}</p>
+              {:else}
+                <p class="device">CPU</p>
+                <p class="callout warn">
+                  {#if busyGpu}
+                    {busyGpu.name} has only {formatMemory(busyGpu.free)} free, too little for {selectedLocal.id}, so this runs on the
+                    CPU. Close what's using the GPU, then reopen Settings to check again.
+                  {:else}
+                    No usable GPU was found, so this runs on the CPU.
+                  {/if}
+                  Transcription may fall behind during Meetings and finish after the Meeting ends.
+                </p>
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      </section>
+
       <section class="card" aria-labelledby="s-updates">
         <header>
           <h2 id="s-updates">Updates</h2>
@@ -243,7 +412,10 @@
       <section class="card" aria-labelledby="s-openrouter">
         <header>
           <h2 id="s-openrouter">OpenRouter</h2>
-          <p>Transcription and Summaries run through your account. Only zero-data-retention models work with it.</p>
+          <p>
+            Summaries, search by meaning, Ask and Cloud transcription run through your account. Only zero-data-retention
+            models work with it.
+          </p>
         </header>
         <div class="field">
           <label for="key">API key</label>
@@ -254,20 +426,10 @@
           {/if}
         </div>
 
-        <div class="pair">
-          <div class="field">
-            <label for="model">Speech-to-text model</label>
-            <input id="model" class="mono" list="models" bind:value={sttModel} autocomplete="off" spellcheck="false" />
-            <datalist id="models">
-              {#each KNOWN_MODELS as model}<option value={model}></option>{/each}
-            </datalist>
-          </div>
-
-          <div class="field">
-            <label for="summary-model">Summary model</label>
-            <input id="summary-model" class="mono" bind:value={summaryModel} autocomplete="off" spellcheck="false" />
-            <p class="hint">Any OpenRouter chat model ID.</p>
-          </div>
+        <div class="field">
+          <label for="summary-model">Summary model</label>
+          <input id="summary-model" class="mono" bind:value={summaryModel} autocomplete="off" spellcheck="false" />
+          <p class="hint">Any OpenRouter chat model ID.</p>
         </div>
 
         <div class="field">
@@ -454,11 +616,81 @@
     margin: 0.29rem 0 0;
     font-size: 0.93rem;
   }
-  /* Two models side by side, stacked when narrow. */
-  .pair {
+  /* Cloud or Local, and the local models: a radio on the left, its description beside it. */
+  .modes,
+  .models {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .modes > * + *,
+  .models > * + * {
+    border-top: 1px solid var(--border);
+  }
+  .mode,
+  .pick {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.86rem;
+    cursor: pointer;
+  }
+  .mode {
+    padding: 0.86rem 1rem;
+  }
+  .mode input,
+  .pick input {
+    flex: none;
+    margin: 0.21rem 0 0;
+    width: 1.14rem;
+    height: 1.14rem;
+  }
+  .mode .text,
+  .pick .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.21rem;
+  }
+  .model {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 1.14rem;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.57rem 1.14rem;
+    padding: 0.86rem 1rem;
+  }
+  .model .actions {
+    display: flex;
+    align-items: center;
+    gap: 0.57rem;
+  }
+  .model .progress,
+  .model .problem {
+    grid-column: 1 / -1;
+  }
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: 0.86rem;
+    font-size: 0.93rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .progress progress {
+    flex: 1;
+    min-width: 0;
+  }
+  .slow {
+    color: var(--danger);
+    font-weight: 500;
+  }
+  .device {
+    margin: 0;
+  }
+  .label.mono {
+    font-family: var(--font-mono);
+    font-size: 0.93rem;
   }
   .checks {
     display: flex;

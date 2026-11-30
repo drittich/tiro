@@ -19,10 +19,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "macros", "sync", "time", "fs"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"
+# Local transcription: whisper.cpp, compiled in. The `vulkan` feature adds the GPU backend (ADR-0007).
+whisper-rs = { version = "0.16", features = ["raw-api", "tracing_backend"] }
 # Lossy WebP for Meeting screenshots. Builds its own libwebp, so there is no system library to install.
 webp = { version = "0.3.1", default-features = false }
+
+[features]
+# Runs local transcription on Vulkan GPUs as well as the CPU. Needs the Vulkan headers and glslc to build, and
+# the Vulkan loader to run.
+vulkan = ["whisper-rs/vulkan"]
 
 [dev-dependencies]
 tempfile = "3"

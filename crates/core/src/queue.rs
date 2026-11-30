@@ -48,8 +48,8 @@ enum TrackItem {
 /// reorders its own Chunks but never holds up the other Track either. New Chunks queue up while a worker
 /// retries, so recording carries on while offline.
 ///
-/// A transcribed Chunk's file is deleted. A rejected Chunk is kept on disk and skipped. A ZDR violation or a
-/// rejected API key blocks the whole queue: it is reported once and later Chunks are kept on disk untouched.
+/// A transcribed Chunk's file is deleted. A rejected Chunk is kept on disk and skipped. An error every Chunk
+/// would hit (a ZDR violation, a rejected API key, a local model that won't load) blocks the whole queue: it is reported once and later Chunks are kept on disk untouched.
 pub struct TranscriptionQueue {
     senders: Mutex<HashMap<Track, UnboundedSender<TrackItem>>>,
 }
@@ -141,7 +141,8 @@ impl Worker {
                     let _ = self.events.send(QueueEvent::Failed { track: self.track, span: chunk.span, error });
                     return;
                 }
-                TranscribeError::ZdrViolation(_) | TranscribeError::Unauthorized(_) => {
+                error => {
+                    debug_assert!(error.blocks_transcription());
                     if !self.blocked.swap(true, Ordering::SeqCst) {
                         let _ = self.events.send(QueueEvent::Blocked { error });
                     }

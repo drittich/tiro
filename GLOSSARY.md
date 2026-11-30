@@ -18,6 +18,18 @@ _Avoid_: Channel, stream, source
 A short slice of one Track's audio, bounded by pauses, that is sent for transcription as a unit.
 _Avoid_: Segment, clip, block
 
+**Cloud transcription**:
+Transcribing Chunks through OpenRouter with a zero-data-retention speech-to-text model. The default.
+_Avoid_: Online mode, remote transcription
+
+**Local transcription**:
+Transcribing Chunks on the user's own machine with a Local model, on a GPU when one has room for it, otherwise on the CPU. No audio leaves the machine, and it costs nothing.
+_Avoid_: Offline mode, on-device mode
+
+**Local model**:
+A Whisper model downloaded into the models folder for Local transcription: `large-v3-turbo` (the default) or `large-v3`. It can be deleted, and is downloaded again when chosen.
+_Avoid_: Engine, weights
+
 **Detection prompt**:
 The tray notification asking the user whether to start (or stop) recording because a meeting app appears to be in use.
 _Avoid_: Auto-record, trigger
@@ -63,7 +75,7 @@ _Avoid_: Label, category, keyword, topic
 ### Cost
 
 **Spend**:
-What OpenRouter charged, in USD, for Tiro's requests: transcribing Chunks, writing Summaries, generating Tags and embedding Passages and search queries. Counted per Meeting, per calendar month and in total, using the cost OpenRouter reports for each request. A request that was charged counts even if Tiro then treated it as a failure.
+What OpenRouter charged, in USD, for Tiro's requests: transcribing Chunks, writing Summaries, generating Tags and embedding Passages and search queries. Counted per Meeting, per calendar month and in total, using the cost OpenRouter reports for each request. A request that was charged counts even if Tiro then treated it as a failure. Chunks transcribed by Local transcription are recorded at no cost.
 _Avoid_: Expenses, charges. "Cost" and "usage" are OpenRouter's words for one request's figure, not for Spend.
 
 **Spend ledger**:

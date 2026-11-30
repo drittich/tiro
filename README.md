@@ -1,6 +1,6 @@
 # Tiro
 
-A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You: your microphone; Others: whatever plays through your speakers), transcribes them live through OpenRouter, and summarizes them afterwards.
+A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You: your microphone; Others: whatever plays through your speakers), transcribes them live, through OpenRouter or locally on your GPU, and summarizes them afterwards.
 
 ## Install
 
@@ -12,13 +12,13 @@ Download the RPM from the [latest release](https://github.com/drittich/tiro/rele
 sudo dnf install ./Tiro-0.8.1-1.x86_64.rpm
 ```
 
-The RPM pulls in `opus`, PipeWire (`pipewire`, `pipewire-libs`, `pipewire-utils`) and `pulseaudio-utils` (for `pactl`). The Silero VAD model is built into the binary, so there is nothing else to download. See [Which systems it runs on](#which-systems-it-runs-on) before installing on anything other than Fedora KDE Plasma.
+The RPM pulls in `opus`, PipeWire (`pipewire`, `pipewire-libs`, `pipewire-utils`), `pulseaudio-utils` (for `pactl`) and `vulkan-loader` (for local transcription on the GPU). The Silero VAD model is built into the binary. A Local model is downloaded only if you choose [local transcription](#transcribe-locally). See [Which systems it runs on](#which-systems-it-runs-on) before installing on anything other than Fedora KDE Plasma.
 
 Start **Tiro** from the application launcher. To start it at login, tick **Start Tiro when I log in** in Settings: this writes `~/.config/autostart/tiro.desktop`, which starts Tiro in the tray without opening its window. Untick it to remove the file.
 
 ### Build from source
 
-You need Node.js, Rust (`cargo`, usually in `~/.cargo/bin`), `rpm-build` and `opus-devel`. From the repo root:
+You need Node.js, Rust (`cargo`, usually in `~/.cargo/bin`), `rpm-build`, `opus-devel`, `cmake`, `clang`, and for the GPU backend `vulkan-headers`, `vulkan-loader-devel` and `glslc`. From the repo root:
 
 ```sh
 npm install
@@ -72,6 +72,26 @@ chmod 600 ~/.config/tiro/openrouter.key
 
 Tiro refuses a key file that other users can read. The key is stored nowhere else.
 
+## Transcribe locally
+
+**Settings → Transcription** chooses where Chunks are transcribed:
+
+- **Cloud** (the default) sends them to OpenRouter, using zero-data-retention providers only. Transcription costs about $0.22 per hour of audio with the default model.
+- **Local** runs Whisper ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) on this machine. It's free, and no audio leaves the machine.
+
+The first time you choose Local, download a model with one click. Both are 8-bit (`q8_0`) builds, saved in `~/.local/share/tiro/models/`:
+
+| Model | Download | |
+|---|---|---|
+| `large-v3-turbo` | 0.9 GB | Fast, and nearly as accurate. The default. |
+| `large-v3` | 1.7 GB | More accurate, but slower. |
+
+Downloads show progress, can be cancelled and resumed, and are checked against a pinned SHA-256. You can delete either model to free disk space. While the chosen model isn't downloaded, Tiro won't start recording.
+
+Tiro runs the model on the GPU with the most free memory that has room for it, preferring a discrete GPU, and Settings shows which. Any GPU with a Vulkan driver works: NVIDIA's proprietary driver, or Mesa for AMD and Intel. If no GPU has room, for example while a game is using it, Tiro runs on the CPU instead. On the CPU, transcription can fall behind during a Meeting and finish after the Meeting ends, but no audio is lost.
+
+Tiro never falls back to the cloud. If local transcription fails, the Chunks stay on disk and **Retry failed Chunks** tries again with whichever mode is selected then.
+
 ## Use headphones
 
 Without headphones your microphone picks up the remote voices, and the You Track would repeat much of what Others said. Tiro reduces this in two ways:
@@ -117,7 +137,8 @@ In **Meetings**, hover over a Meeting and choose **Rename** or **Delete**. You c
 - Linux with PipeWire (`pw-record`, `pw-dump`, `pactl`); tested on Fedora 44 and 45
 - KDE Plasma 6 (KWin) for browser meeting detection and screenshots
 - `opus-devel` to build
-- An OpenRouter API key in `~/.config/tiro/openrouter.key` (mode `0600`), which you can set in Settings
+- An OpenRouter API key in `~/.config/tiro/openrouter.key` (mode `0600`), which you can set in Settings. Summaries need it; transcription doesn't if you choose Local.
+- For local transcription on a GPU, a Vulkan driver and `vulkan-loader`. `cmake`, `clang`, `vulkan-headers`, `vulkan-loader-devel` and `glslc` to build.
 
 Silence is skipped with the bundled [Silero VAD](https://github.com/snakers4/silero-vad) model (MIT, `crates/core/models/`). It runs on ONNX Runtime, which is downloaded and linked statically at build time.
 
@@ -136,6 +157,13 @@ cargo test
 The `ort` crate downloads ONNX Runtime from `cdn.pyke.io` during the first build and caches it in `~/.cache/ort.pyke.io`, so building needs network access once. To build offline, point `ORT_LIB_LOCATION` at a local static ONNX Runtime build.
 
 Set `TIRO_LIVE_TESTS=1` to also run the test that calls OpenRouter.
+
+whisper.cpp is compiled from source on the first build, which takes a few minutes (most of it Vulkan shaders, with `--features vulkan`). Plain `cargo build` and `npm run tauri dev` build without the GPU backend, so local transcription runs on the CPU. Add `--features vulkan` to use the GPU. The local-transcription test that loads a real model is ignored by default. To run it:
+
+```sh
+TIRO_TEST_MODEL=~/.local/share/tiro/models/ggml-large-v3-turbo-q8_0.bin \
+  cargo test --release -p tiro-core --features vulkan --test local_transcriber -- --ignored
+```
 
 ## License
 

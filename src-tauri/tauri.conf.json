@@ -21,7 +21,7 @@
     "shortDescription": "Records, transcribes and summarizes online meetings",
     "linux": {
       "rpm": {
-        "depends": ["opus", "pipewire", "pipewire-libs", "pipewire-utils", "pulseaudio-utils"],
+        "depends": ["opus", "pipewire", "pipewire-libs", "pipewire-utils", "pulseaudio-utils", "vulkan-loader"],
         "desktopTemplate": "tiro.desktop"
       }
     },

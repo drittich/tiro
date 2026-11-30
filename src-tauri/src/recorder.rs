@@ -10,8 +10,6 @@ use chrono::Local;
 use tiro_core::acks::Acks;
 use tiro_core::detection::MeetingApp;
 use tiro_core::embeddings::MeaningIndex;
-use tiro_core::keyfile::{default_key_path, read_key};
-use tiro_core::openrouter::{OpenRouterTranscriber, DEFAULT_BASE_URL};
 use tiro_core::pipeline::{Pipeline, PipelineConfig, PipelineEvent};
 use tiro_core::search::IndexProgress;
 use tiro_core::spend::SpendLedger;
@@ -21,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::embedding::EmbeddingQueue;
 use crate::screenshots::Capture;
-use crate::{capture, jobs, settings, tray};
+use crate::{capture, jobs, settings, transcription, tray};
 
 /// The Meeting being recorded right now.
 pub struct ActiveMeeting {
@@ -64,8 +62,9 @@ pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) ->
     if let Some(current) = active.as_ref() {
         return Ok(current.meeting.clone());
     }
-    let key = read_key(&default_key_path()).map_err(|e| e.to_string())?;
     let settings = settings::load();
+    // Cloud needs the API key; Local needs its model downloaded. Either way, refuse before capture starts.
+    let transcriber = transcription::transcriber(&settings)?;
 
     // Echo-cancel helps without headphones; if it is unavailable the You Track records the plain mic.
     let echo_cancel = capture::start_echo_cancel(settings.mic.as_deref());
@@ -95,7 +94,6 @@ pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) ->
         }
     };
 
-    let transcriber = Arc::new(OpenRouterTranscriber::new(DEFAULT_BASE_URL.into(), key, settings.stt_model));
     let handle = app.clone();
     // The Meeting's time zero for screenshots: Segment times count from when the pipeline starts reading audio.
     let zero = Instant::now();

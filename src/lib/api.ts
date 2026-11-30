@@ -222,8 +222,55 @@ export function sourceLabel(source: Source): string {
 /** The query text for a Tag filter, quoted when it has spaces. */
 export const tagTerm = (tag: string) => (/[\s"]/.test(tag) ? `tag:"${tag.replace(/"/g, "")}"` : `tag:${tag}`);
 
+/** Matches `Transcription` in src-tauri/src/settings.rs: where Chunks are transcribed. */
+export type Transcription = "cloud" | "local";
+
+/** Matches `LocalModel` in crates/core/src/local/models.rs. */
+export type LocalModelId = "large-v3-turbo" | "large-v3";
+
+/** A GPU local transcription can use. Sizes in bytes. */
+export interface Gpu {
+  name: string;
+  total: number;
+  free: number;
+}
+
+/** Matches `ModelView` in src-tauri/src/local.rs. */
+export interface LocalModelView {
+  id: LocalModelId;
+  /** Bytes. */
+  size: number;
+  state: "missing" | "partial" | "downloading" | "ready";
+  /** Bytes on disk, or downloaded so far. */
+  downloaded: number;
+  /** Why the last download failed. */
+  problem: string | null;
+  /** The GPU it would run on now; null is the CPU. */
+  device: Gpu | null;
+}
+
+/** Matches `LocalStatus` in src-tauri/src/local.rs. */
+export interface LocalStatus {
+  models: LocalModelView[];
+  /** Every GPU found, with room for a model or not. */
+  gpus: Gpu[];
+}
+
+/** A download size in GB with one decimal, as `ls -h` and Hugging Face show it. */
+export const formatGb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+/** GPU memory in GiB, labelled GB as vendors do: 12 GB for an RTX 3060, with one decimal below 10. */
+export const formatMemory = (bytes: number) => {
+  const gib = bytes / 2 ** 30;
+  return `${gib < 10 ? gib.toFixed(1) : Math.round(gib)} GB`;
+};
+
 export interface SettingsView {
+  transcription: Transcription;
+  /** The OpenRouter model Cloud transcription uses. */
   sttModel: string;
+  /** The model Local transcription uses. */
+  localModel: LocalModelId;
   /** PipeWire node name; null follows the system default input. */
   mic: string | null;
   summaryModel: string;
@@ -291,8 +338,15 @@ export const api = {
   /** Deletes one Screenshot's file for good; refused until the Meeting has stopped. */
   deleteScreenshot: (meetingId: string, file: string) => invoke<void>("delete_screenshot", { meetingId, file }),
   getSettings: () => invoke<SettingsView>("get_settings"),
-  saveSettings: (sttModel: string, mic: string | null, apiKey: string | null) =>
-    invoke<SettingsView>("save_settings", { sttModel, mic, apiKey }),
+  saveSettings: (transcription: Transcription, sttModel: string, localModel: LocalModelId, mic: string | null, apiKey: string | null) =>
+    invoke<SettingsView>("save_settings", { transcription, sttModel, localModel, mic, apiKey }),
+  /** The local models' download state, and the device each would run on now. */
+  localStatus: () => invoke<LocalStatus>("local_status"),
+  /** Starts or resumes a download in the background; progress arrives as `EVENTS.localModels`. */
+  downloadLocalModel: (model: LocalModelId) => invoke<void>("download_local_model", { model }),
+  /** Stops a download, keeping what arrived so the next one resumes. */
+  cancelLocalDownload: (model: LocalModelId) => invoke<void>("cancel_local_download", { model }),
+  deleteLocalModel: (model: LocalModelId) => invoke<void>("delete_local_model", { model }),
   listMicrophones: () => invoke<Microphone[]>("list_microphones"),
   saveSummarySettings: (
     summaryModel: string,
@@ -373,6 +427,8 @@ export const EVENTS = {
   embedding: "embedding",
   /** The update status changed; reload it with `api.updateStatus`. */
   update: "update",
+  /** A local model's download state changed; reload it with `api.localStatus`. */
+  localModels: "local-models",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */

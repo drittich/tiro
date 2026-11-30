@@ -11,7 +11,7 @@ use crate::echo::EchoFilter;
 use crate::pipeline::PipelineConfig;
 use crate::spend::{SpendKind, SpendLedger};
 use crate::store::{MeetingStatus, MeetingStore};
-use crate::transcriber::{ChunkAudio, TranscribeError, Transcriber};
+use crate::transcriber::{ChunkAudio, Transcriber};
 use crate::transcript::{Segment, Track, Word};
 
 /// The name a Chunk is written under: its Track, index and span in milliseconds, so it can be placed on the
@@ -42,8 +42,8 @@ pub struct RetryReport {
     pub error: Option<String>,
 }
 
-/// Tries each leftover Chunk once, in time order, and merges what it recovers into `transcript.jsonl`. A ZDR
-/// violation or a rejected key stops the retry. The Meeting is complete once no Chunks remain. What each request
+/// Tries each leftover Chunk once, in time order, and merges what it recovers into `transcript.jsonl`. An error
+/// every Chunk would hit (a ZDR violation, a rejected key, a local model that won't load) stops the retry. The Meeting is complete once no Chunks remain. What each request
 /// cost goes in `spend`.
 pub async fn retry_failed_chunks(
     store: &MeetingStore,
@@ -87,7 +87,7 @@ pub async fn retry_failed_chunks(
             }
             Err(error) => {
                 report.remaining += 1;
-                let blocking = matches!(error, TranscribeError::ZdrViolation(_) | TranscribeError::Unauthorized(_));
+                let blocking = error.blocks_transcription();
                 report.error = Some(error.to_string());
                 if blocking {
                     break;

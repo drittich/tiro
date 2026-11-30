@@ -179,6 +179,25 @@ async fn a_rejected_api_key_blocks_the_queue_like_a_zdr_violation() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_local_model_that_cannot_load_blocks_the_queue_and_keeps_the_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let unavailable = TranscribeError::Unavailable("could not load the local model".into());
+    let fake = FakeTranscriber::scripted(vec![Err(unavailable.clone())]);
+    let (queue, mut events) = TranscriptionQueue::start(Arc::new(fake.clone()), backoff());
+
+    let first = chunk_file(dir.path(), Track::Others, 0);
+    let second = chunk_file(dir.path(), Track::Others, 1);
+    let kept = [first.audio.path.clone(), second.audio.path.clone()];
+    queue.enqueue(first);
+    queue.enqueue(second);
+
+    assert_eq!(next(&mut events).await, QueueEvent::Blocked { error: unavailable });
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(fake.calls().len(), 1);
+    assert!(kept.iter().all(|p| p.exists()), "Chunks stay on disk for a later retry");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_rejected_chunk_is_kept_and_skipped() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeTranscriber::scripted(vec![Err(TranscribeError::Rejected("corrupt audio".into()))]);

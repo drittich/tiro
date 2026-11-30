@@ -12,6 +12,7 @@ pub mod encoder;
 pub mod export;
 pub mod interleaver;
 pub mod keyfile;
+pub mod local;
 pub mod openrouter;
 pub mod pipeline;
 pub mod queue;

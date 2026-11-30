@@ -188,6 +188,20 @@ async fn a_zdr_violation_stops_the_retry_and_keeps_every_remaining_chunk() {
 }
 
 #[tokio::test]
+async fn a_local_model_that_cannot_load_stops_the_retry_and_keeps_every_remaining_chunk() {
+    let env = env();
+    let fake = FakeTranscriber::default();
+    let first = leave_chunk(&env.meeting, Track::Others, span(0, 0.0, 30.0));
+    leave_chunk(&env.meeting, Track::Others, span(1, 28.0, 58.0));
+    fake.answer(&first, Err(TranscribeError::Unavailable("download the local model in Settings".into())));
+
+    let report = retry_failed_chunks(&env.store, &env.meeting.id, &fake, &PipelineConfig::default(), &env.spend).await;
+
+    assert_eq!(report.remaining, 2);
+    assert_eq!(fake.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn chunks_from_older_versions_cannot_be_placed_and_are_counted_as_remaining() {
     let env = env();
     std::fs::write(env.meeting.chunks_dir().join("you-00003.ogg"), b"audio").unwrap();

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use tiro_core::ask::DEFAULT_ASK_MODEL;
 use tiro_core::embeddings::DEFAULT_EMBEDDING_MODEL;
 use tiro_core::export::ScreenshotsMode;
+use tiro_core::local::models::LocalModel;
 use tiro_core::openrouter::DEFAULT_STT_MODEL;
 use tiro_core::summary::{SummarySettings, DEFAULT_PROMPT_TEMPLATE, DEFAULT_SUMMARY_MODEL};
 use tiro_core::update::Version;
@@ -14,7 +15,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    /// Where Chunks are transcribed: OpenRouter, or on this machine.
+    pub transcription: Transcription,
+    /// The OpenRouter model Cloud transcription uses.
     pub stt_model: String,
+    /// The model Local transcription uses.
+    pub local_model: LocalModel,
     /// PipeWire node name of the microphone for the You Track; `None` follows the system default input.
     pub mic: Option<String>,
     pub summary_model: String,
@@ -51,6 +57,17 @@ pub struct Settings {
     pub announced_version: Option<Version>,
 }
 
+/// Where Chunks are transcribed (ADR-0007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Transcription {
+    /// OpenRouter, with zero-data-retention providers only (ADR-0004).
+    #[default]
+    Cloud,
+    /// whisper.cpp on this machine's GPU, or its CPU.
+    Local,
+}
+
 /// The app's colours: whichever the system prefers, or always light or dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,7 +85,9 @@ pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 8..=32;
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            transcription: Transcription::default(),
             stt_model: DEFAULT_STT_MODEL.into(),
+            local_model: LocalModel::default(),
             mic: None,
             summary_model: DEFAULT_SUMMARY_MODEL.into(),
             embedding_model: DEFAULT_EMBEDDING_MODEL.into(),
@@ -273,6 +292,22 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"displayName":"Darcy","announcedVersion":"soon"}"#).unwrap();
         assert_eq!(settings.announced_version, None);
         assert_eq!(settings.display_name, "Darcy");
+    }
+
+    #[test]
+    fn settings_saved_before_local_transcription_transcribe_in_the_cloud_with_turbo_ready_as_the_local_model() {
+        let settings: Settings = serde_json::from_str(r#"{"displayName":"Darcy"}"#).unwrap();
+        assert_eq!(settings.transcription, Transcription::Cloud);
+        assert_eq!(settings.local_model, LocalModel::LargeV3Turbo);
+    }
+
+    #[test]
+    fn a_chosen_local_model_is_kept() {
+        let saved = serde_json::to_string(&Settings { transcription: Transcription::Local, local_model: LocalModel::LargeV3, ..Settings::default() }).unwrap();
+        assert!(saved.contains(r#""transcription":"local""#), "{saved}");
+        assert!(saved.contains(r#""localModel":"large-v3""#), "{saved}");
+        let settings: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!((settings.transcription, settings.local_model), (Transcription::Local, LocalModel::LargeV3));
     }
 
     #[test]

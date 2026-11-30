@@ -31,7 +31,9 @@ sed -i "s/^version = \"$current\"$/version = \"$next\"/" Cargo.toml
 npm version "$next" --no-git-tag-version --allow-same-version >/dev/null
 echo "Building Tiro $next…"
 
-npm run tauri build -- --bundles rpm
+# Vulkan lets local transcription use the GPU (ADR-0007). Building it needs vulkan-headers, vulkan-loader-devel and
+# glslc; the RPM depends on vulkan-loader to run.
+npm run tauri build -- --bundles rpm --features vulkan
 
 trap - ERR
 rm -rf "$backup"

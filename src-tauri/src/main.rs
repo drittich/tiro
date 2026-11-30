@@ -8,6 +8,7 @@ mod detection;
 mod embedding;
 mod jobs;
 mod kwin;
+mod local;
 mod notes;
 mod recorder;
 mod screenshot_protocol;
@@ -16,6 +17,7 @@ mod search;
 mod settings;
 mod single_instance;
 mod streams;
+mod transcription;
 mod tray;
 mod updates;
 mod window_state;
@@ -79,6 +81,7 @@ fn main() {
         })
         .manage(window_state::Tracked::default())
         .manage(updates::Updates::default())
+        .manage(local::Downloads::default())
         .manage(AppState {
             store,
             spend: Arc::new(SpendLedger::new(data.join("spend.jsonl"))),
@@ -112,6 +115,7 @@ fn main() {
             embedding::spawn_worker(app.handle().clone());
             search::index_in_background(app.handle().clone());
             updates::spawn(app.handle().clone());
+            local::log_devices_in_background();
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -161,6 +165,10 @@ fn main() {
             commands::update_status,
             commands::set_check_for_updates,
             commands::install_update,
+            commands::local_status,
+            commands::download_local_model,
+            commands::cancel_local_download,
+            commands::delete_local_model,
         ])
         .build(tauri::generate_context!())
         .expect("build the Tauri app")

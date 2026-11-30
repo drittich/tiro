@@ -23,12 +23,23 @@ pub enum TranscribeError {
     /// OpenRouter rejected the API key. Retrying cannot help until the user sets a new one.
     #[error("{0}")]
     Unauthorized(String),
+    /// Local transcription can't run: its model is missing or won't load. Retrying cannot help until the user
+    /// fixes it in Settings.
+    #[error("{0}")]
+    Unavailable(String),
     /// The provider refused this Chunk (bad audio, unsupported format…). Retrying it will not help.
     #[error("chunk rejected: {0}")]
     Rejected(String),
     /// Network trouble, rate limits or server errors: worth retrying.
     #[error("{0}")]
     Transient(String),
+}
+
+impl TranscribeError {
+    /// Whether every later Chunk would fail the same way, so transcription should stop and keep them on disk.
+    pub fn blocks_transcription(&self) -> bool {
+        matches!(self, Self::ZdrViolation(_) | Self::Unauthorized(_) | Self::Unavailable(_))
+    }
 }
 
 #[async_trait]

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use tiro_core::ask::{Answer, AskEvent};
 use tiro_core::autostart::{self, default_autostart_path};
 use tiro_core::export::{self, ScreenshotsMode};
+use tiro_core::local::models::LocalModel;
 use tiro_core::keyfile::{default_key_path, read_key, write_key, KeyError};
 use tiro_core::retry::RetryReport;
 use tiro_core::search::{self, IndexProgress, Meaning, SearchResults};
@@ -20,8 +21,9 @@ use crate::asking;
 use crate::capture::{self, Microphone};
 use crate::embedding::{self, EmbeddingProgress};
 use crate::recorder::{self, AppState};
-use crate::settings::{self, Settings, Theme};
+use crate::settings::{self, Settings, Theme, Transcription};
 use crate::jobs;
+use crate::local::{self, LocalStatus};
 use crate::updates::{self, UpdateStatus};
 
 /// The Meeting `meeting_id`, with the error as the UI shows it.
@@ -152,10 +154,17 @@ pub fn list_microphones() -> Result<Vec<Microphone>, String> {
     capture::list_microphones().map_err(|e| e.to_string())
 }
 
-/// Saves the STT model, the microphone (`None` for the system default) and, when one is given, a new API key
-/// (written with mode 0600).
+/// Saves where Chunks are transcribed, the Cloud and Local models, the microphone (`None` for the system default)
+/// and, when one is given, a new API key (written with mode 0600).
 #[tauri::command]
-pub fn save_settings(app: AppHandle, stt_model: String, mic: Option<String>, api_key: Option<String>) -> Result<SettingsView, String> {
+pub fn save_settings(
+    app: AppHandle,
+    transcription: Transcription,
+    stt_model: String,
+    local_model: LocalModel,
+    mic: Option<String>,
+    api_key: Option<String>,
+) -> Result<SettingsView, String> {
     let stt_model = stt_model.trim();
     if stt_model.is_empty() {
         return Err("Choose an STT model.".into());
@@ -166,7 +175,7 @@ pub fn save_settings(app: AppHandle, stt_model: String, mic: Option<String>, api
         embedding::reload_in_background(app);
     }
     let mic = mic.filter(|m| !m.is_empty());
-    settings::save(&Settings { stt_model: stt_model.into(), mic, ..settings::load() })
+    settings::save(&Settings { transcription, stt_model: stt_model.into(), local_model, mic, ..settings::load() })
         .map_err(|e| format!("could not save settings: {e}"))?;
     Ok(get_settings())
 }
@@ -442,4 +451,30 @@ pub fn export_meeting(
         tracing::warn!("could not remember the export folder: {e}");
     }
     Ok(path.display().to_string())
+}
+
+/// The local models, their download state and the device each would run on. Lists the GPUs again, so it is off the
+/// UI thread.
+#[tauri::command]
+pub async fn local_status(app: AppHandle) -> LocalStatus {
+    local::status(&app)
+}
+
+/// Downloads the local model in the background, resuming a partial download. Progress arrives as `local-models`
+/// events.
+#[tauri::command]
+pub fn download_local_model(app: AppHandle, model: LocalModel) {
+    local::download(&app, model);
+}
+
+/// Stops the model's download, keeping what has arrived.
+#[tauri::command]
+pub fn cancel_local_download(app: AppHandle, model: LocalModel) {
+    local::cancel(&app, model);
+}
+
+/// Deletes a downloaded model, or a partial download, to free disk space.
+#[tauri::command]
+pub fn delete_local_model(app: AppHandle, model: LocalModel) -> Result<(), String> {
+    local::delete(&app, model)
 }

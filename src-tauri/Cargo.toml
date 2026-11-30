@@ -5,6 +5,11 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+# Local transcription on Vulkan GPUs; the RPM is built with it (scripts/build-rpm.sh). Without it, local
+# transcription runs on the CPU only.
+vulkan = ["tiro-core/vulkan"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
