@@ -2,11 +2,104 @@ use tiro_core::openrouter::{OpenRouterSummarizer, SUMMARY_MAX_TOKENS};
 use tiro_core::spend::Usage;
 use tiro_core::summary::{SummarizeError, Summarizer};
 use serde_json::json;
+use std::time::Duration;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// No retries, so a failure comes straight back.
 fn summarizer(server: &MockServer) -> OpenRouterSummarizer {
-    OpenRouterSummarizer::new(format!("{}/api/v1", server.uri()), "sk-or-test".into(), "deepseek/deepseek-v4.1-flash".into())
+    summarizer_at(&server.uri()).retrying_after(vec![])
+}
+
+fn summarizer_at(uri: &str) -> OpenRouterSummarizer {
+    OpenRouterSummarizer::new(format!("{uri}/api/v1"), "sk-or-test".into(), "deepseek/deepseek-v4.1-flash".into())
+}
+
+/// A server whose first reply is cut off mid-body, as when a connection drops, and whose second is whole.
+async fn server_that_drops_the_first_reply() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            // The whole request: headers, then a body of Content-Length bytes.
+            loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request).to_lowercase();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let body = r#"{"choices":[{"message":{"role":"assistant","content":"Ok."},"finish_reason":"stop"}]}"#;
+            let reply = if attempt == 0 {
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{}", &body[..20])
+            } else {
+                format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len())
+            };
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_mid_body_is_tried_again() {
+    let uri = server_that_drops_the_first_reply().await;
+
+    let reply = summarizer_at(&uri).retrying_after(vec![Duration::from_millis(10)]).summarize("x").await.result;
+
+    assert_eq!(reply.as_deref(), Ok("Ok."));
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_with_no_retries_left_says_what_went_wrong() {
+    let uri = server_that_drops_the_first_reply().await;
+
+    let result = summarizer_at(&uri).retrying_after(vec![]).summarize("x").await.result;
+
+    let Err(SummarizeError::Failed(message)) = result else { panic!("{result:?}") };
+    // reqwest's own message stops at "error decoding response body"; the cause says why.
+    assert!(message.starts_with("reading response: ") && message.matches(": ").count() >= 2, "{message}");
+}
+
+#[tokio::test]
+async fn a_server_error_is_tried_again_and_a_client_error_is_not() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":{"message":"upstream overloaded"}}"#))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "role": "assistant", "content": "Ok." }, "finish_reason": "stop" }],
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let reply = summarizer_at(&server.uri()).retrying_after(vec![Duration::from_millis(10)]).summarize("x").await.result;
+    assert_eq!(reply.as_deref(), Ok("Ok."));
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400).set_body_string(r#"{"error":{"message":"bad request"}}"#))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = summarizer_at(&server.uri()).retrying_after(vec![Duration::from_millis(10)]).summarize("x").await.result;
+    assert!(result.is_err());
 }
 
 #[tokio::test]

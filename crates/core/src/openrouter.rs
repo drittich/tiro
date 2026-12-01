@@ -164,17 +164,33 @@ fn words_of(response: Response, duration: f64) -> Vec<Word> {
 /// empty content (a 5-token test did).
 pub const SUMMARY_MAX_TOKENS: u32 = 32_000;
 
+/// How long the summarizer waits before each retry of a request that failed in transit or with a server error.
+pub const SUMMARY_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(20)];
+
 pub struct OpenRouterSummarizer {
     client: reqwest::Client,
     base_url: String,
     api_key: String,
     model: String,
+    retry_delays: Vec<Duration>,
 }
 
 impl OpenRouterSummarizer {
     pub fn new(base_url: String, api_key: String, model: String) -> Self {
         // A whole Meeting plus reasoning can take minutes.
-        Self { client: attributed_client(Duration::from_secs(600)), base_url, api_key, model }
+        Self {
+            client: attributed_client(Duration::from_secs(600)),
+            base_url,
+            api_key,
+            model,
+            retry_delays: SUMMARY_RETRY_DELAYS.to_vec(),
+        }
+    }
+
+    /// Waits these delays between attempts instead of `SUMMARY_RETRY_DELAYS`; one attempt more than delays.
+    pub fn retrying_after(mut self, delays: Vec<Duration>) -> Self {
+        self.retry_delays = delays;
+        self
     }
 }
 
@@ -196,28 +212,47 @@ struct ChatMessage {
 
 #[async_trait]
 impl Summarizer for OpenRouterSummarizer {
+    /// A dropped connection, a reply cut off mid-body, or a busy or failing server is tried again after each of
+    /// `retry_delays`; anything the model or OpenRouter actually answered is returned as is.
     async fn summarize(&self, prompt: &str) -> Billed<String, SummarizeError> {
         let body = json!({
             "model": self.model,
             "messages": [{ "role": "user", "content": prompt }],
             "max_tokens": SUMMARY_MAX_TOKENS,
         });
-        let response =
-            match self.client.post(format!("{}/chat/completions", self.base_url)).bearer_auth(&self.api_key).json(&body).send().await {
-                Ok(response) => response,
-                Err(e) => return Err(SummarizeError::Failed(format!("could not reach OpenRouter: {e}"))).into(),
-            };
-        let status = response.status().as_u16();
-        let text = match response.text().await {
-            Ok(text) => text,
-            Err(e) => return Err(SummarizeError::Failed(format!("reading response: {e}"))).into(),
-        };
-        let usage = usage_of(&self.client, &self.base_url, &self.api_key, &self.model, status, &text, None).await;
-        Billed { result: self.reply(status, &text), usage }
+        let mut delays = self.retry_delays.iter();
+        loop {
+            let (billed, transient) = self.attempt(&body).await;
+            match (&billed.result, transient, delays.next()) {
+                (Err(e), true, Some(delay)) => {
+                    tracing::warn!("summary request failed ({e}); retrying in {}s", delay.as_secs());
+                    tokio::time::sleep(*delay).await;
+                }
+                _ => return billed,
+            }
+        }
     }
 }
 
 impl OpenRouterSummarizer {
+    /// One request, and whether its failure is worth retrying.
+    async fn attempt(&self, body: &Value) -> (Billed<String, SummarizeError>, bool) {
+        let response =
+            match self.client.post(format!("{}/chat/completions", self.base_url)).bearer_auth(&self.api_key).json(body).send().await {
+                Ok(response) => response,
+                Err(e) => return (Err(SummarizeError::Failed(format!("could not reach OpenRouter: {}", causes(&e)))).into(), true),
+            };
+        let status = response.status().as_u16();
+        let text = match response.text().await {
+            Ok(text) => text,
+            Err(e) => return (Err(SummarizeError::Failed(format!("reading response: {}", causes(&e)))).into(), true),
+        };
+        let usage = usage_of(&self.client, &self.base_url, &self.api_key, &self.model, status, &text, None).await;
+        let result = self.reply(status, &text);
+        let transient = result.is_err() && matches!(status, 408 | 429 | 500..=599);
+        (Billed { result, usage }, transient)
+    }
+
     fn reply(&self, status: u16, text: &str) -> Result<String, SummarizeError> {
         if let Some(refusal) = refusal(status, text, &self.model, "summary") {
             return Err(refusal.into());
@@ -529,6 +564,17 @@ impl From<Refusal> for SummarizeError {
             Refusal::Unauthorized(message) => SummarizeError::Unauthorized(message),
         }
     }
+}
+
+/// The error and its causes: reqwest's own message ("error decoding response body") hides what went wrong.
+fn causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    message
 }
 
 fn error_message(body: &str) -> String {
