@@ -604,7 +604,7 @@
   summary {
     font-weight: 500;
   }
-  .field input:not([type="checkbox"]),
+  .field input:not([type="checkbox"], [type="radio"]),
   .field select {
     height: 3.14rem;
     padding-block: 0;
