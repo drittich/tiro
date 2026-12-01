@@ -9,7 +9,7 @@ A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You
 Download the RPM from the [latest release](https://github.com/drittich/tiro/releases/latest), then install it:
 
 ```sh
-sudo dnf install ./Tiro-0.8.1-1.x86_64.rpm
+sudo dnf install ./Tiro-0.8.3-1.x86_64.rpm
 ```
 
 The RPM pulls in `opus`, PipeWire (`pipewire`, `pipewire-libs`, `pipewire-utils`), `pulseaudio-utils` (for `pactl`) and `vulkan-loader` (for local transcription on the GPU). The Silero VAD model is built into the binary. A Local model is downloaded only if you choose [local transcription](#transcribe-locally). See [Which systems it runs on](#which-systems-it-runs-on) before installing on anything other than Fedora KDE Plasma.
@@ -28,7 +28,7 @@ scripts/build-rpm.sh
 The script asks whether to raise the minor version, builds the RPM, and prints the command to install it, for example:
 
 ```sh
-sudo dnf install ./target/release/bundle/rpm/Tiro-0.8.1-1.x86_64.rpm
+sudo dnf install ./target/release/bundle/rpm/Tiro-0.8.3-1.x86_64.rpm
 ```
 
 See [Versions](#versions) for how the version changes on each build.
@@ -88,7 +88,7 @@ The first time you choose Local, download a model with one click. Both are 8-bit
 
 Downloads show progress, can be cancelled and resumed, and are checked against a pinned SHA-256. You can delete either model to free disk space. While the chosen model isn't downloaded, Tiro won't start recording.
 
-Tiro runs the model on the GPU with the most free memory that has room for it, preferring a discrete GPU, and Settings shows which. Any GPU with a Vulkan driver works: NVIDIA's proprietary driver, or Mesa for AMD and Intel. If no GPU has room, for example while a game is using it, Tiro runs on the CPU instead. On the CPU, transcription is slower than the Meeting, so the Transcript and Summary arrive after it ends: with `large-v3-turbo` on a 12-core machine, roughly 40–50 minutes after a one-hour Meeting. Chunks wait in a queue, so no audio is lost.
+Tiro runs the model on the GPU with the most free memory that has room for it, preferring a discrete GPU, and Settings shows which. Any GPU with a Vulkan driver works: NVIDIA's proprietary driver, or Mesa for AMD and Intel. On the GPU, transcription keeps up live with room to spare: an RTX 3060 transcribes a 20-second Chunk with `large-v3-turbo` in about a second, using about 1.3 GB of its memory. If no GPU has room, for example while a game is using it, Tiro runs on the CPU instead. On the CPU, transcription is slower than the Meeting, so the Transcript and Summary arrive after it ends: with `large-v3-turbo` on a 12-core machine, roughly 40–50 minutes after a one-hour Meeting. Chunks wait in a queue, so no audio is lost.
 
 Tiro never falls back to the cloud. If local transcription fails, the Chunks stay on disk and **Retry failed Chunks** tries again with whichever mode is selected then.
 
