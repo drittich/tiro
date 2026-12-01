@@ -152,7 +152,7 @@ cargo test
 
 ### Versions
 
-`scripts/build-rpm.sh` builds the RPM into `target/release/bundle/rpm/`. Each build raises the patch number (0.1.1 → 0.1.2) and asks whether to raise the minor number instead (0.1.1 → 0.2.0). The version lives in the workspace `Cargo.toml` and `package.json`; if the build fails, both are put back. Commit the version change with the rest of your work. `npm run tauri build -- --bundles rpm` builds without changing the version.
+`scripts/build-rpm.sh` builds the RPM into `target/release/bundle/rpm/`. Each build raises the patch number (0.1.1 → 0.1.2) and asks whether to raise the minor number instead (0.1.1 → 0.2.0). The version lives in the workspace `Cargo.toml` and `package.json`; if the build fails, both are put back. Commit the version change with the rest of your work. `npm run tauri build -- --bundles rpm --features vulkan` builds the same RPM without changing the version; leave out `--features vulkan` and local transcription runs on the CPU only.
 
 The `ort` crate downloads ONNX Runtime from `cdn.pyke.io` during the first build and caches it in `~/.cache/ort.pyke.io`, so building needs network access once. To build offline, point `ORT_LIB_LOCATION` at a local static ONNX Runtime build.
 
