@@ -36,7 +36,8 @@ impl TranscriptBuilder {
             echo: EchoFilter::new(echo_window, config.pause),
             interleaver: Interleaver::new(tracks),
         };
-        // A Track without an input never reports, so it must not hold the other back.
+        // A Track without an input never reports. The Interleaver ignores it, but the EchoFilter waits on both You
+        // and Others: finishing the missing one lets the other through.
         for track in Track::ALL.into_iter().filter(|t| !tracks.contains(t)) {
             builder.route(track, vec![], f64::INFINITY);
         }

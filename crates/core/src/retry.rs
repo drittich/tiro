@@ -128,9 +128,9 @@ fn merge(existing: Vec<Segment>, mut recovered: HashMap<Track, Vec<(ChunkSpan, V
         words.retain(|w| !covered.iter().any(|&(start, end)| (start..=end).contains(&w.midpoint())));
         words
     };
-    let others = words_of(Track::Others);
+    // Others and Room are never filtered for echo; Others' words are what You is filtered against.
+    let unfiltered: Vec<(Track, Vec<Word>)> = [Track::Others, Track::Room].into_iter().map(|t| (t, words_of(t))).collect();
     let you = words_of(Track::You);
-    let room = words_of(Track::Room);
 
     // Echo dedupe against every Others word, recovered or already in the Transcript (whose word times are
     // estimated by spreading each Segment's words evenly).
@@ -138,13 +138,13 @@ fn merge(existing: Vec<Segment>, mut recovered: HashMap<Track, Vec<(ChunkSpan, V
     for batch in split_at_pauses(you, config.pause_secs) {
         echo.push_you(batch, 0.0);
     }
-    let mut all_others = others.clone();
+    let mut all_others: Vec<Word> =
+        unfiltered.iter().filter(|(t, _)| *t == Track::Others).flat_map(|(_, words)| words.iter().cloned()).collect();
     all_others.extend(existing.iter().filter(|s| s.track == Track::Others).flat_map(spread_words));
     let you = echo.push_others(&all_others, f64::INFINITY);
 
     let mut transcript = existing;
-    transcript.extend(segments(Track::Others, &others, &assembler_config));
-    transcript.extend(segments(Track::Room, &room, &assembler_config));
+    transcript.extend(unfiltered.iter().flat_map(|(track, words)| segments(*track, words, &assembler_config)));
     transcript.extend(you.iter().flat_map(|batch| segments(Track::You, batch, &assembler_config)));
     transcript.sort_by(|a, b| a.start.total_cmp(&b.start));
     transcript
