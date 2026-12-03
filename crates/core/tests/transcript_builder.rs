@@ -17,7 +17,7 @@ fn span(index: u32, start: f64, end: f64) -> ChunkSpan {
 }
 
 fn builder() -> TranscriptBuilder {
-    TranscriptBuilder::new(&Track::ALL, config(), 1.0)
+    TranscriptBuilder::new(&[Track::You, Track::Others], config(), 1.0)
 }
 
 fn texts(segments: &[Segment], track: Track) -> Vec<&str> {

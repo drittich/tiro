@@ -71,7 +71,8 @@ pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) ->
     let mic = echo_cancel.as_ref().map_or(settings.mic.as_deref(), |ec| Some(ec.source.as_str()));
     let mut capture = Vec::new();
     let mut inputs: Vec<(Track, Box<dyn Read + Send>)> = Vec::new();
-    for track in Track::ALL {
+    // The desktop records the two Tracks of ADR-0002; the Room Track is the phone's.
+    for track in [Track::You, Track::Others] {
         match capture::spawn(track, mic) {
             Ok((child, stdout)) => {
                 capture.push(child);

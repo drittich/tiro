@@ -10,15 +10,18 @@ pub enum Track {
     You,
     /// The default sink monitor: everything the remote participants say.
     Others,
+    /// One microphone in a room (the phone on the table): everyone in an in-person Meeting, the user included.
+    Room,
 }
 
 impl Track {
-    pub const ALL: [Track; 2] = [Track::You, Track::Others];
+    pub const ALL: [Track; 3] = [Track::You, Track::Others, Track::Room];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Track::You => "you",
             Track::Others => "others",
+            Track::Room => "room",
         }
     }
 }
@@ -62,6 +65,8 @@ pub fn speaker_label(segment: &Segment, display_name: &str) -> String {
         (Track::You, _) => display_name.to_owned(),
         (Track::Others, None) => "Others".to_owned(),
         (Track::Others, Some(n)) => format!("Others (Speaker {n})"),
+        (Track::Room, None) => "Room".to_owned(),
+        (Track::Room, Some(n)) => format!("Room (Speaker {n})"),
     }
 }
 
