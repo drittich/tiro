@@ -1,7 +1,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use tiro_core::keyfile::{read_key, write_key, KeyError};
+use tiro_core::keyfile::{read_key, write_key, KeyError, Keyfile};
+use tiro_core::platform::SecretStore;
 
 fn mode(path: &std::path::Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -53,4 +54,20 @@ fn writing_the_key_creates_a_0600_file_and_tightens_an_existing_one() {
     write_key(&path, "sk-or-v1-newer").unwrap();
     assert_eq!(mode(&path), 0o600);
     assert_eq!(read_key(&path).unwrap(), "sk-or-v1-newer");
+}
+
+#[test]
+fn the_key_file_is_a_secret_store_that_still_refuses_a_loose_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config/tiro/openrouter.key");
+    let secrets: Box<dyn SecretStore> = Box::new(Keyfile::new(path.clone()));
+    assert_eq!(secrets.read_key(), Err(KeyError::Missing(path.clone())));
+    assert_eq!(secrets.location(), path.display().to_string());
+
+    secrets.write_key("sk-or-v1-new").unwrap();
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(secrets.read_key().unwrap(), "sk-or-v1-new");
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(secrets.read_key(), Err(KeyError::InsecurePermissions { path: path.clone(), mode: 0o644 }));
 }

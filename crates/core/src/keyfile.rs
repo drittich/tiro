@@ -5,6 +5,8 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::platform::SecretStore;
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum KeyError {
     #[error("no OpenRouter API key: set one in Settings (it is stored in {0})")]
@@ -18,6 +20,32 @@ pub enum KeyError {
 /// `$XDG_CONFIG_HOME/tiro/openrouter.key`, defaulting to `~/.config/tiro/openrouter.key`.
 pub fn default_key_path() -> PathBuf {
     crate::xdg::config_home().join("tiro").join("openrouter.key")
+}
+
+/// The key file as the Linux [`SecretStore`].
+#[derive(Debug, Clone)]
+pub struct Keyfile {
+    path: PathBuf,
+}
+
+impl Keyfile {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl SecretStore for Keyfile {
+    fn read_key(&self) -> Result<String, KeyError> {
+        read_key(&self.path)
+    }
+
+    fn write_key(&self, key: &str) -> Result<(), KeyError> {
+        write_key(&self.path, key)
+    }
+
+    fn location(&self) -> String {
+        self.path.display().to_string()
+    }
 }
 
 /// Reads the key, refusing a file that group or others can access.
