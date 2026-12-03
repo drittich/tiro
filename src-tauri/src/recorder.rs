@@ -1,32 +1,50 @@
 //! Starting and stopping a manual recording: key check, Meeting folder, capture processes and the pipeline.
 
 use std::collections::HashSet;
+#[cfg(target_os = "linux")]
 use std::io::Read;
+#[cfg(target_os = "linux")]
 use std::process::Child;
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "linux")]
 use std::time::Instant;
 
 use chrono::Local;
 use tiro_core::acks::Acks;
+#[cfg(target_os = "linux")]
 use tiro_core::detection::MeetingApp;
 use tiro_core::embeddings::MeaningIndex;
-use tiro_core::pipeline::{Pipeline, PipelineConfig, PipelineEvent};
+#[cfg(target_os = "linux")]
+use tiro_core::pipeline::PipelineConfig;
+use tiro_core::pipeline::{Pipeline, PipelineEvent};
 use tiro_core::search::IndexProgress;
 use tiro_core::spend::SpendLedger;
 use tiro_core::store::{Meeting, MeetingStatus, MeetingStore};
-use tiro_core::transcript::{self, Track};
+use tiro_core::transcript;
+#[cfg(target_os = "linux")]
+use tiro_core::transcript::Track;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::embedding::EmbeddingQueue;
+use crate::jobs;
+// The desktop's PipeWire capture, Screenshots and tray.
+#[cfg(target_os = "linux")]
 use crate::screenshots::Capture;
-use crate::{capture, jobs, settings, transcription, tray};
+#[cfg(target_os = "linux")]
+use crate::{capture, settings, transcription, tray};
+
+/// The rate every Track is captured at: raw 16 kHz mono s16le.
+pub const SAMPLE_RATE: u32 = 16_000;
 
 /// The Meeting being recorded right now.
 pub struct ActiveMeeting {
     pub meeting: Meeting,
+    /// The desktop's `pw-record` and echo-cancel processes.
+    #[cfg(target_os = "linux")]
     capture: Vec<Child>,
     pipeline: Pipeline,
     /// Running only when Meeting screenshots are turned on in Settings.
+    #[cfg(target_os = "linux")]
     screenshots: Option<Capture>,
 }
 
@@ -53,10 +71,12 @@ pub const PIPELINE_EVENT: &str = "pipeline";
 pub const ACTIVE_MEETING_EVENT: &str = "active-meeting";
 
 /// The app name in the default title of a Meeting recorded without a Detection prompt.
+#[cfg(target_os = "linux")]
 const MANUAL: &str = "Manual";
 
 /// Must run on the async runtime: the pipeline spawns tokio tasks. `detected` is the meeting app a Detection
 /// prompt was accepted for, `None` for a manual start; its name goes into the default Meeting title.
+#[cfg(target_os = "linux")]
 pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) -> Result<Meeting, String> {
     let mut active = state.active.lock().unwrap();
     if let Some(current) = active.as_ref() {
@@ -103,7 +123,7 @@ pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) ->
         meeting.clone(),
         transcriber,
         state.spend.clone(),
-        PipelineConfig { sample_rate: capture::SAMPLE_RATE, ..PipelineConfig::default() },
+        PipelineConfig { sample_rate: SAMPLE_RATE, ..PipelineConfig::default() },
         inputs,
         move |event: PipelineEvent| on_pipeline_event(&handle, event),
     );
@@ -131,16 +151,22 @@ pub fn stop(app: &AppHandle, state: &AppState) {
 
 /// Kills the capture processes and returns the tray and UI to idle.
 fn end_capture(app: &AppHandle, state: &AppState) -> Option<ActiveMeeting> {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut active = state.active.lock().unwrap().take()?;
-    kill_all(&mut active.capture);
-    if let Some(screenshots) = &active.screenshots {
-        screenshots.stop();
+    #[cfg(target_os = "linux")]
+    {
+        kill_all(&mut active.capture);
+        if let Some(screenshots) = &active.screenshots {
+            screenshots.stop();
+        }
+        tray::set_recording(app, false);
     }
-    tray::set_recording(app, false);
     let _ = app.emit(ACTIVE_MEETING_EVENT, None::<Meeting>);
     Some(active)
 }
 
+// Only the desktop starts a Meeting so far; the phone's capture is to come.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn on_pipeline_event(app: &AppHandle, mut event: PipelineEvent) {
     match &mut event {
         // The live Transcript is shown without fillers and audio-event tags, like the stored one.
@@ -171,6 +197,7 @@ fn on_pipeline_event(app: &AppHandle, mut event: PipelineEvent) {
     let _ = app.emit(PIPELINE_EVENT, event);
 }
 
+#[cfg(target_os = "linux")]
 fn kill_all(capture: &mut Vec<Child>) {
     for child in capture.iter_mut() {
         let _ = child.kill();

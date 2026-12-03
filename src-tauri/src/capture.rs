@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use tiro_core::transcript::Track;
 use serde::Serialize;
 
-pub const SAMPLE_RATE: u32 = 16_000;
+use crate::recorder::SAMPLE_RATE;
 
 /// Starts capturing a Track. You is `mic` (a PipeWire node name), or the default input when `None`;
 /// Others is the default output's monitor.

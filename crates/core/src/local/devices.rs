@@ -36,7 +36,8 @@ pub fn choose_device(gpus: &[GpuDevice], needed: u64) -> ComputeDevice {
 }
 
 /// The GPUs whisper.cpp can use, in its order, with their free memory now. Empty in a build without a GPU
-/// backend.
+/// backend. Not on Android, where whisper.cpp isn't built.
+#[cfg(not(target_os = "android"))]
 pub fn list_gpus() -> Vec<GpuDevice> {
     use whisper_rs::whisper_rs_sys as sys;
     let text = |p: *const std::os::raw::c_char| {

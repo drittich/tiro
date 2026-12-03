@@ -12,7 +12,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::recorder::AppState;
-use crate::{capture, notes, settings, transcription};
+use crate::recorder::SAMPLE_RATE;
+use crate::{notes, settings, transcription};
 
 pub const JOB_EVENT: &str = "meeting-job";
 
@@ -156,7 +157,7 @@ async fn retry(app: &AppHandle, meeting_id: &str) -> Result<RetryReport, String>
     let transcriber = transcription::transcriber(&settings::load())?;
     let _ = app.emit(JOB_EVENT, JobEvent::Retrying { meeting_id: id.clone() });
     let store = app.state::<AppState>().store.clone();
-    let config = PipelineConfig { sample_rate: capture::SAMPLE_RATE, ..PipelineConfig::default() };
+    let config = PipelineConfig { sample_rate: SAMPLE_RATE, ..PipelineConfig::default() };
     let spend = app.state::<AppState>().spend.clone();
     let report = retry_failed_chunks(&store, meeting_id, transcriber.as_ref(), &config, &spend).await;
     let _ = app.emit(JOB_EVENT, JobEvent::Retried { meeting_id: id, report: report.clone() });

@@ -18,7 +18,7 @@ Start **Tiro** from the application launcher. To start it at login, tick **Start
 
 ### Build from source
 
-You need Node.js, Rust (`cargo`, usually in `~/.cargo/bin`), `rpm-build`, `opus-devel`, `cmake`, `clang`, and for the GPU backend `vulkan-headers`, `vulkan-loader-devel` and `glslc`. From the repo root:
+You need Node.js, Rust (`cargo`, usually in `~/.cargo/bin`), `rpm-build`, `opus-devel`, `cmake`, `clang`, and for the GPU backend `vulkan-headers`, `vulkan-loader-devel` and `glslc`. The script first checks that Tiro still cross-compiles for Android (`scripts/check-android.sh`), so you also need the Android NDK (found through `ANDROID_NDK_HOME`, or under `ANDROID_HOME`, by default `~/Android/Sdk`) and `rustup target add aarch64-linux-android`. From the repo root:
 
 ```sh
 npm install
