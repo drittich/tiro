@@ -256,7 +256,7 @@ async fn a_failure_with_no_cost_reports_none() {
 async fn live_summary_of_a_brainstorm_keeps_every_explored_idea_in_discussion() {
     use tiro_core::openrouter::DEFAULT_BASE_URL;
     use tiro_core::store::MeetingStore;
-    use tiro_core::summary::{summarize_meeting, SummarySettings, DEFAULT_PROMPT_TEMPLATE, DEFAULT_SUMMARY_MODEL};
+    use tiro_core::summary::{summarize_meeting, SummarySettings, DEFAULT_SUMMARY_MODEL};
 
     if std::env::var("TIRO_LIVE_TESTS").as_deref() != Ok("1") {
         return;
@@ -269,7 +269,7 @@ async fn live_summary_of_a_brainstorm_keeps_every_explored_idea_in_discussion() 
     std::fs::copy(fixture, meeting.dir.join("transcript.jsonl")).unwrap();
 
     let summarizer = OpenRouterSummarizer::new(DEFAULT_BASE_URL.into(), key, DEFAULT_SUMMARY_MODEL.into());
-    let settings = SummarySettings { template: DEFAULT_PROMPT_TEMPLATE.into(), display_name: "Darcy".into() };
+    let settings = SummarySettings { template: None, display_name: "Darcy".into() };
     let spend = tiro_core::spend::SpendLedger::new(dir.path().join("spend.jsonl"));
     let summary = summarize_meeting(&store, &meeting.id, &summarizer, &settings, &spend).await.unwrap();
     println!("Suggested title: {:?}\n\n{}", summary.suggested_title, summary.markdown);

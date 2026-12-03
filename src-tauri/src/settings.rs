@@ -7,7 +7,7 @@ use tiro_core::embeddings::DEFAULT_EMBEDDING_MODEL;
 use tiro_core::export::ScreenshotsMode;
 use tiro_core::local::models::LocalModel;
 use tiro_core::openrouter::DEFAULT_STT_MODEL;
-use tiro_core::summary::{SummarySettings, DEFAULT_PROMPT_TEMPLATE, DEFAULT_SUMMARY_MODEL};
+use tiro_core::summary::{SummarySettings, DEFAULT_SUMMARY_MODEL};
 use tiro_core::update::Version;
 use tiro_core::xdg::{self, home};
 use serde::{Deserialize, Serialize};
@@ -111,7 +111,7 @@ impl Default for Settings {
 impl Settings {
     pub fn summary(&self) -> SummarySettings {
         SummarySettings {
-            template: self.summary_prompt.clone().unwrap_or_else(|| DEFAULT_PROMPT_TEMPLATE.into()),
+            template: self.summary_prompt.clone(),
             display_name: self.display_name.clone(),
         }
     }
