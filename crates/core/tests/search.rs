@@ -201,6 +201,22 @@ fn a_rare_word_in_a_finished_transcript_finds_its_meeting_at_that_time() {
 }
 
 #[test]
+fn room_segments_become_transcript_passages_and_are_found_like_any_other() {
+    let env = env();
+    let room = |start: f64, end: f64, text: &str| Segment { track: Track::Room, start, end, text: text.into(), speaker: None };
+    let segments = [room(0.0, 40.0, "Thanks for coming in."), room(95.0, 99.0, "The Wolverine pilot starts Monday.")];
+
+    let passages = split("m1", "T", "", "", &segments);
+    assert_eq!(places(&passages[1..]), vec![Place::Transcript { ms: 0 }, Place::Transcript { ms: 95_000 }]);
+
+    let meeting = finished(&env.store, 0, &segments);
+    let results = search(&env.store, "wolverine").unwrap().meetings.unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].meeting_id, meeting.id);
+    assert_eq!(results[0].hits[0].place, Place::Transcript { ms: 95_000 });
+}
+
+#[test]
 fn a_meeting_is_not_searched_until_its_transcript_is_final() {
     let env = env();
     let meeting = env.store.create("Manual", DateTime::parse_from_rfc3339("2026-10-17T14:00:00-04:00").unwrap()).unwrap();
