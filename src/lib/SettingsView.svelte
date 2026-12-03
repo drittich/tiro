@@ -494,6 +494,7 @@
             <code>{"{{display_name}}"}</code>, <code>{"{{length}}"}</code> (target words), <code>{"{{notes}}"}</code>,
             <code>{"{{transcript}}"}</code>. Keep the <code>Title:</code> line so the Meeting gets a title.
           </p>
+          <p class="hint">An edited prompt is used for in-person Meetings too, in place of the one written for a single room microphone.</p>
           {#if customPrompt}
             <button type="button" class="link" onclick={() => view && (summaryPrompt = view.defaultSummaryPrompt)}>Reset to default</button>
           {/if}
