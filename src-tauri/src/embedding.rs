@@ -56,7 +56,7 @@ pub fn embedder() -> Option<OpenRouterEmbedder> {
     if model.is_empty() {
         return None;
     }
-    let key = crate::platform::get().secrets.read_key().ok()?;
+    let key = crate::platform::read_key().ok()?;
     Some(OpenRouterEmbedder::new(DEFAULT_BASE_URL.into(), key, model))
 }
 

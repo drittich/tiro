@@ -11,7 +11,7 @@ use tiro_core::retry::RetryReport;
 use tiro_core::search::{self, IndexProgress, Meaning, SearchResults};
 use tiro_core::spend::{self, MeetingSpend, SpendSummary};
 use tiro_core::store::{Meeting, MeetingStatus};
-use tiro_core::summary::{Summary, DEFAULT_PROMPT_TEMPLATE};
+use tiro_core::summary::{Summary, TWO_TRACK_PROMPT_TEMPLATE};
 use tiro_core::transcript::{self, Segment};
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -134,17 +134,16 @@ pub struct SettingsView {
 
 #[tauri::command]
 pub fn get_settings() -> SettingsView {
-    let secrets = &crate::platform::get().secrets;
-    let key_problem = match secrets.read_key() {
+    let key_problem = match crate::platform::read_key() {
         Ok(_) => None,
         Err(KeyError::Missing(_)) => Some("No API key set yet.".into()),
         Err(e) => Some(e.to_string()),
     };
     SettingsView {
         settings: settings::load(),
-        key_path: secrets.location(),
+        key_path: crate::platform::get().secrets.location(),
         key_problem,
-        default_summary_prompt: DEFAULT_PROMPT_TEMPLATE,
+        default_summary_prompt: TWO_TRACK_PROMPT_TEMPLATE,
         autostart: autostart::is_enabled(&default_autostart_path()),
     }
 }
@@ -197,7 +196,7 @@ pub fn save_summary_settings(
         return Err("Choose a summary model.".into());
     }
     let prompt = summary_prompt.trim();
-    let summary_prompt = (!prompt.is_empty() && prompt != DEFAULT_PROMPT_TEMPLATE.trim()).then(|| summary_prompt.clone());
+    let summary_prompt = (!prompt.is_empty() && prompt != TWO_TRACK_PROMPT_TEMPLATE.trim()).then(|| summary_prompt.clone());
     let previous = settings::load();
     let embedding_model = embedding_model.trim().to_owned();
     let model_changed = embedding_model != previous.embedding_model;

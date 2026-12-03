@@ -14,7 +14,7 @@ use crate::settings::{Settings, Transcription};
 pub fn transcriber(settings: &Settings) -> Result<Arc<dyn Transcriber>, String> {
     match settings.transcription {
         Transcription::Cloud => {
-            let key = crate::platform::get().secrets.read_key().map_err(|e| e.to_string())?;
+            let key = crate::platform::read_key().map_err(|e| e.to_string())?;
             Ok(Arc::new(OpenRouterTranscriber::new(DEFAULT_BASE_URL.into(), key, settings.stt_model.clone())))
         }
         Transcription::Local => {

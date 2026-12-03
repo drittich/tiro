@@ -44,7 +44,7 @@ impl AskConversation {
 /// The Answerer for the key and the Ask model in Settings, or why asking is off.
 pub fn answerer() -> Result<OpenRouterAnswerer, String> {
     let model = settings::load().ask_model.trim().to_owned();
-    let key = crate::platform::get().secrets.read_key().map_err(|_| "Asking is off: set an OpenRouter API key in Settings.".to_owned())?;
+    let key = crate::platform::read_key().map_err(|_| "Asking is off: set an OpenRouter API key in Settings.".to_owned())?;
     if model.is_empty() {
         return Err("Asking is off: choose an Ask model in Settings.".into());
     }
