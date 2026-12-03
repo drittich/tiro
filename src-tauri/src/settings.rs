@@ -127,7 +127,7 @@ fn lenient_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 }
 
 fn path() -> PathBuf {
-    xdg::config_home().join("tiro").join("settings.json")
+    crate::platform::get().config.join("settings.json")
 }
 
 pub fn load() -> Settings {
@@ -156,11 +156,6 @@ pub fn save(settings: &Settings) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     xdg::write_atomic(&path, serde_json::to_string_pretty(settings)?.as_bytes())
-}
-
-/// `$XDG_DATA_HOME/tiro`, defaulting to `~/.local/share/tiro`.
-pub fn data_dir() -> PathBuf {
-    xdg::data_home().join("tiro")
 }
 
 /// The XDG Downloads folder (from `user-dirs.dirs`), defaulting to `~/Downloads`, or home if that is missing.

@@ -12,7 +12,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use tiro_core::local::devices::{choose_device, list_gpus, ComputeDevice, GpuDevice};
 use tiro_core::local::models::{HttpFetcher, LocalModel, ModelState, ModelStore};
 
-use crate::settings;
 
 /// A model's download state changed; the UI reloads `local_status`. Matches `EVENTS.localModels` in src/lib/api.ts.
 pub const LOCAL_MODELS_EVENT: &str = "local-models";
@@ -32,7 +31,7 @@ struct Running {
 }
 
 fn store() -> ModelStore {
-    ModelStore::new(settings::data_dir().join("models"))
+    crate::platform::get().data.models()
 }
 
 /// What Settings shows about local transcription. Matches `LocalStatus` in src/lib/api.ts.

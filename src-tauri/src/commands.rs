@@ -6,7 +6,7 @@ use tiro_core::ask::{Answer, AskEvent};
 use tiro_core::autostart::{self, default_autostart_path};
 use tiro_core::export::{self, ScreenshotsMode};
 use tiro_core::local::models::LocalModel;
-use tiro_core::keyfile::{default_key_path, read_key, write_key, KeyError};
+use tiro_core::keyfile::KeyError;
 use tiro_core::retry::RetryReport;
 use tiro_core::search::{self, IndexProgress, Meaning, SearchResults};
 use tiro_core::spend::{self, MeetingSpend, SpendSummary};
@@ -134,15 +134,15 @@ pub struct SettingsView {
 
 #[tauri::command]
 pub fn get_settings() -> SettingsView {
-    let path = default_key_path();
-    let key_problem = match read_key(&path) {
+    let secrets = &crate::platform::get().secrets;
+    let key_problem = match secrets.read_key() {
         Ok(_) => None,
         Err(KeyError::Missing(_)) => Some("No API key set yet.".into()),
         Err(e) => Some(e.to_string()),
     };
     SettingsView {
         settings: settings::load(),
-        key_path: path.display().to_string(),
+        key_path: secrets.location(),
         key_problem,
         default_summary_prompt: DEFAULT_PROMPT_TEMPLATE,
         autostart: autostart::is_enabled(&default_autostart_path()),
@@ -170,7 +170,7 @@ pub fn save_settings(
         return Err("Choose an STT model.".into());
     }
     if let Some(key) = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        write_key(&default_key_path(), key).map_err(|e| e.to_string())?;
+        crate::platform::get().secrets.write_key(key).map_err(|e| e.to_string())?;
         // A first key, or one replacing a rejected key, lets the Meetings be embedded.
         embedding::reload_in_background(app);
     }
