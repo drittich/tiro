@@ -142,6 +142,8 @@ pub fn load() -> Settings {
 
 /// Loads, changes and saves the settings, one writer at a time. For writers off the UI's command path, such as the
 /// update check, whose saves could otherwise interleave with each other's.
+// Only the desktop's update check uses it so far.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn update(change: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

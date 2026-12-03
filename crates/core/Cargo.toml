@@ -21,10 +21,13 @@ sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"
-# Local transcription: whisper.cpp, compiled in. The `vulkan` feature adds the GPU backend (ADR-0007).
-whisper-rs = { version = "0.16", features = ["raw-api", "tracing_backend"] }
 # Lossy WebP for Meeting screenshots. Builds its own libwebp, so there is no system library to install.
 webp = { version = "0.3.1", default-features = false }
+
+# Local transcription is desktop-only: the phone is cloud-only, so whisper.cpp isn't built for Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# whisper.cpp, compiled in. The `vulkan` feature adds the GPU backend (ADR-0007).
+whisper-rs = { version = "0.16", features = ["raw-api", "tracing_backend"] }
 
 [features]
 # Runs local transcription on Vulkan GPUs as well as the CPU. Needs the Vulkan headers and glslc to build, and

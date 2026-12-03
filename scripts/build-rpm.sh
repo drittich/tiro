@@ -6,6 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 
+# The phone is built from the same code: a Linux-only dependency entering tiro-core or the shared shell fails here,
+# before the version changes.
+scripts/check-android.sh
+
 current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
 IFS=. read -r major minor patch <<<"$current"
 
