@@ -32,6 +32,7 @@
   --primary-fg: light-dark(#ffffff, #141518);
   --you: light-dark(#3b4ba8, #8b98f0);
   --others: light-dark(#9a3412, #f0a07a);
+  --room: light-dark(#0f5f5a, #6fd0c4);
   --ok: light-dark(#1e6b3e, #7bd4a0);
   --ok-bg: light-dark(#e7f4ec, #173524);
   --warn-fg: light-dark(#6b3a0a, #f2c27a);

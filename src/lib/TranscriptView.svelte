@@ -393,6 +393,9 @@
   .others .who {
     color: var(--others);
   }
+  .room .who {
+    color: var(--room);
+  }
   time {
     color: var(--muted);
     font-family: var(--font-mono);

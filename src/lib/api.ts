@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export type Track = "you" | "others";
+/** The phone records one Room Track; the desktop records You and Others. */
+export type Track = "you" | "others" | "room";
 
 /** One line of transcript.jsonl (ADR-0005). Times are seconds from the start of the Meeting. */
 export interface Segment {
@@ -435,7 +436,9 @@ export const EVENTS = {
 export const screenshotUrl = (meetingId: string, shot: Pick<ScreenshotView, "file">) =>
   `screenshot://localhost/${encodeURIComponent(meetingId)}/${encodeURIComponent(shot.file)}`;
 
-export const trackLabel = (track: Track) => (track === "you" ? "You" : "Others");
+const TRACK_LABEL: Record<Track, string> = { you: "You", others: "Others", room: "Room" };
+
+export const trackLabel = (track: Track) => TRACK_LABEL[track];
 
 /** A Meeting status's label and `.chip` class (app.css). */
 export const STATUS_CHIP: Record<MeetingStatus, { label: string; chip: string }> = {
