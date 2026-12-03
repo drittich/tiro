@@ -7,7 +7,6 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tiro_core::embeddings::{embed_meeting, load_embedded, EmbedError};
-use tiro_core::keyfile::{default_key_path, read_key};
 use tiro_core::openrouter::{OpenRouterEmbedder, DEFAULT_BASE_URL};
 
 use crate::recorder::AppState;
@@ -57,7 +56,7 @@ pub fn embedder() -> Option<OpenRouterEmbedder> {
     if model.is_empty() {
         return None;
     }
-    let key = read_key(&default_key_path()).ok()?;
+    let key = crate::platform::get().secrets.read_key().ok()?;
     Some(OpenRouterEmbedder::new(DEFAULT_BASE_URL.into(), key, model))
 }
 

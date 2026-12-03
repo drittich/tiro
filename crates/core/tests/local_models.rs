@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
-use tiro_core::local::models::{Body, DownloadError, Fetcher, ModelFile, ModelState, ModelStore};
+use tiro_core::local::models::{Body, DownloadError, Fetcher, ModelFile, ModelState};
+use tiro_core::platform::DataFolder;
 
 /// Serves `data` in 10-byte pieces, from the requested offset unless it ignores ranges. Can fail after a number of
 /// pieces, as a dropped connection would.
@@ -68,7 +69,7 @@ fn data() -> Vec<u8> {
 #[tokio::test]
 async fn a_downloaded_model_is_ready_and_progress_reaches_its_size() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     let progress = Mutex::new(Vec::new());
     assert_eq!(store.state(&model), ModelState::Missing);
@@ -86,7 +87,7 @@ async fn a_downloaded_model_is_ready_and_progress_reaches_its_size() {
 #[tokio::test]
 async fn a_cancelled_download_keeps_what_it_has_and_resumes_from_there() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     let cancel = AtomicBool::new(false);
 
@@ -112,7 +113,7 @@ async fn a_cancelled_download_keeps_what_it_has_and_resumes_from_there() {
 #[tokio::test]
 async fn a_dropped_connection_keeps_the_partial_download() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     let server = FakeServer { fail_after_pieces: Some(4), ..FakeServer::new(&data()) };
 
@@ -125,7 +126,7 @@ async fn a_dropped_connection_keeps_the_partial_download() {
 #[tokio::test]
 async fn a_server_that_ignores_the_range_sends_the_whole_file_again_and_it_is_not_doubled() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     let cancel = AtomicBool::new(false);
     let _ = store
@@ -146,7 +147,7 @@ async fn a_server_that_ignores_the_range_sends_the_whole_file_again_and_it_is_no
 #[tokio::test]
 async fn a_download_that_does_not_match_its_checksum_is_discarded() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     let mut tampered = data();
     tampered[50] ^= 0xff;
@@ -160,7 +161,7 @@ async fn a_download_that_does_not_match_its_checksum_is_discarded() {
 #[tokio::test]
 async fn a_deleted_model_is_missing_and_its_partial_download_goes_too() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ModelStore::new(dir.path().to_owned());
+    let store = DataFolder::new(dir.path().to_owned()).models();
     let model = model_of(&data());
     store.download(&model, &FakeServer::new(&data()), &AtomicBool::new(false), &|_| {}).await.unwrap();
 

@@ -15,6 +15,7 @@ pub mod keyfile;
 pub mod local;
 pub mod openrouter;
 pub mod pipeline;
+pub mod platform;
 pub mod queue;
 pub mod retry;
 pub mod screenshots;
