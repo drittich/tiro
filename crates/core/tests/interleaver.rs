@@ -11,7 +11,7 @@ fn texts(segments: &[Segment]) -> Vec<&str> {
 
 #[test]
 fn segments_wait_until_the_lagging_track_has_caught_up() {
-    let mut transcript = Interleaver::new();
+    let mut transcript = Interleaver::new(&[Track::You, Track::Others]);
 
     // Others transcribed 0–29 s; You has not reported anything yet.
     let out = transcript.push(Track::Others, vec![seg(Track::Others, 3.0, "Hi all"), seg(Track::Others, 12.0, "Agenda")], 29.0);
@@ -27,7 +27,7 @@ fn segments_wait_until_the_lagging_track_has_caught_up() {
 
 #[test]
 fn finishing_both_tracks_releases_everything_in_time_order() {
-    let mut transcript = Interleaver::new();
+    let mut transcript = Interleaver::new(&[Track::You, Track::Others]);
 
     let mut out = transcript.push(Track::You, vec![seg(Track::You, 40.0, "Bye"), seg(Track::You, 2.0, "Morning")], f64::INFINITY);
     out.extend(transcript.push(Track::Others, vec![seg(Track::Others, 1.0, "Hey"), seg(Track::Others, 39.0, "Cheers")], f64::INFINITY));
@@ -37,7 +37,7 @@ fn finishing_both_tracks_releases_everything_in_time_order() {
 
 #[test]
 fn a_finished_track_no_longer_holds_the_other_back() {
-    let mut transcript = Interleaver::new();
+    let mut transcript = Interleaver::new(&[Track::You, Track::Others]);
     transcript.push(Track::You, vec![], f64::INFINITY);
 
     let out = transcript.push(Track::Others, vec![seg(Track::Others, 100.0, "Still talking")], 120.0);

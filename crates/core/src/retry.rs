@@ -113,7 +113,7 @@ pub async fn retry_failed_chunks(
 
 /// Adds the recovered Chunks' words to the existing Transcript: overlap within the recovered Chunks is cut as
 /// during recording, words already in the Transcript (from the overlap with a neighbouring Chunk) are dropped,
-/// and recovered You words that echo Others are dropped.
+/// and recovered You words that echo Others are dropped. Room words are never filtered for echo.
 fn merge(existing: Vec<Segment>, mut recovered: HashMap<Track, Vec<(ChunkSpan, Vec<Word>)>>, config: &PipelineConfig) -> Vec<Segment> {
     let assembler_config =
         AssemblerConfig { overlap: config.overlap_secs, pause: config.pause_secs, max_segment: config.max_segment_secs };
@@ -130,6 +130,7 @@ fn merge(existing: Vec<Segment>, mut recovered: HashMap<Track, Vec<(ChunkSpan, V
     };
     let others = words_of(Track::Others);
     let you = words_of(Track::You);
+    let room = words_of(Track::Room);
 
     // Echo dedupe against every Others word, recovered or already in the Transcript (whose word times are
     // estimated by spreading each Segment's words evenly).
@@ -143,6 +144,7 @@ fn merge(existing: Vec<Segment>, mut recovered: HashMap<Track, Vec<(ChunkSpan, V
 
     let mut transcript = existing;
     transcript.extend(segments(Track::Others, &others, &assembler_config));
+    transcript.extend(segments(Track::Room, &room, &assembler_config));
     transcript.extend(you.iter().flat_map(|batch| segments(Track::You, batch, &assembler_config)));
     transcript.sort_by(|a, b| a.start.total_cmp(&b.start));
     transcript

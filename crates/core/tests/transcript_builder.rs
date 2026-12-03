@@ -17,7 +17,7 @@ fn span(index: u32, start: f64, end: f64) -> ChunkSpan {
 }
 
 fn builder() -> TranscriptBuilder {
-    TranscriptBuilder::new(&Track::ALL, config(), 1.0)
+    TranscriptBuilder::new(&[Track::You, Track::Others], config(), 1.0)
 }
 
 fn texts(segments: &[Segment], track: Track) -> Vec<&str> {
@@ -94,6 +94,19 @@ fn without_an_others_track_you_passes_straight_through() {
     let out = b.accept(Track::You, span(0, 0.0, 20.0), vec![w("Testing.", 3.0, 3.5), w("Again", 12.0, 12.4)]);
 
     assert_eq!(texts(&out, Track::You), vec!["Testing."]);
+}
+
+#[test]
+fn the_room_track_is_never_echo_and_never_dedupes_you() {
+    let mut b = TranscriptBuilder::new(&[Track::You, Track::Room], config(), 1.0);
+
+    let mut out = b.accept(Track::Room, span(0, 0.0, 20.0), vec![w("Shall", 3.0, 3.3), w("we", 3.3, 3.5), w("start?", 3.5, 3.9)]);
+    out.extend(b.accept(Track::You, span(0, 0.0, 20.0), vec![w("Shall", 3.0, 3.3), w("we", 3.3, 3.5), w("start?", 3.5, 3.9)]));
+    out.extend(b.drain(Track::Room));
+    out.extend(b.drain(Track::You));
+
+    assert_eq!(texts(&out, Track::Room), vec!["Shall we start?"]);
+    assert_eq!(texts(&out, Track::You), vec!["Shall we start?"], "echo dedupe needs both You and Others");
 }
 
 #[test]

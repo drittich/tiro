@@ -18,6 +18,7 @@ pub fn spawn(track: Track, mic: Option<&str>) -> io::Result<(Child, ChildStdout)
         Track::Others => {
             "{ node.name=tiro-others node.description=\"Tiro (Others)\" stream.capture.sink=true }"
         }
+        Track::Room => return Err(io::Error::new(io::ErrorKind::Unsupported, "the desktop does not record a Room Track")),
     };
     let mut command = Command::new("pw-record");
     command

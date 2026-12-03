@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::spend::{Billed, SpendKind, SpendLedger};
 use crate::store::MeetingStore;
-use crate::transcript::{cleaned, clock, display_name, speaker_label, Segment};
+use crate::transcript::{cleaned, clock, display_name, speaker_label, Segment, Track};
 
 pub const DEFAULT_SUMMARY_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 
@@ -30,14 +30,22 @@ pub trait Summarizer: Send + Sync {
     async fn summarize(&self, prompt: &str) -> Billed<String, SummarizeError>;
 }
 
-/// The summary prompt. Settings can replace it; the placeholders are listed in `PLACEHOLDERS`.
-pub const DEFAULT_PROMPT_TEMPLATE: &str = r#"You are summarizing a recorded meeting for {{display_name}}, who recorded it.
+/// The parts of the summary prompts shared by both default templates, as literals so `concat!` can join them.
+macro_rules! prompt_head {
+    () => {
+        r#"You are summarizing a recorded meeting for {{display_name}}, who recorded it.
 
 Meeting: {{title}}
 Date: {{date}}
 Length: {{duration}}
 
-The Transcript below interleaves two sources. Lines labelled "{{display_name}}" are the user's own microphone; lines labelled "Others" are everyone else in the meeting. "{{display_name}}" is the user: write action items they own with their name, and write about them in the third person.
+"#
+    };
+}
+
+macro_rules! prompt_structure {
+    () => {
+        r#"
 
 {{notes}}
 
@@ -58,7 +66,13 @@ Facts, figures, constraints and context worth remembering.
 What was actually decided, and by whom. Write "None." if nothing was decided.
 
 ## Action items
-`- [ ] Owner: task (due date if one was given)`. Write "None." if there were none.
+"#
+    };
+}
+
+macro_rules! prompt_tail {
+    () => {
+        r#"
 
 ## Open questions
 Questions raised and not answered. Write "None." if there were none.
@@ -71,7 +85,37 @@ Rules:
 - Output only the Title line and the Markdown sections, with no preamble.
 
 Transcript:
-{{transcript}}"#;
+{{transcript}}"#
+    };
+}
+
+/// The summary prompt for a Meeting recorded as You and Others (ADR-0002). Settings can replace it; the
+/// placeholders are listed in `PLACEHOLDERS`.
+pub const DEFAULT_PROMPT_TEMPLATE: &str = concat!(
+    prompt_head!(),
+    r#"The Transcript below interleaves two sources. Lines labelled "{{display_name}}" are the user's own microphone; lines labelled "Others" are everyone else in the meeting. "{{display_name}}" is the user: write action items they own with their name, and write about them in the third person."#,
+    prompt_structure!(),
+    r#"`- [ ] Owner: task (due date if one was given)`. Write "None." if there were none."#,
+    prompt_tail!(),
+);
+
+/// The summary prompt for a Meeting recorded as one Room Track (ADR-0008): nobody's lines are marked, the user's
+/// included, so owners are named only where the Transcript or Notes make them clear. A template set in Settings
+/// replaces this one too.
+pub const ROOM_PROMPT_TEMPLATE: &str = concat!(
+    prompt_head!(),
+    r#"Every line of the Transcript below comes from one microphone in a room, so every line is labelled "Room", whoever said it. {{display_name}}, the user, is one of the speakers, but their lines are not marked: say who said something only when the Transcript or the Notes make it clear, and write about {{display_name}} in the third person. Attribute an action item to an owner only when the Transcript or the Notes make the owner clear; otherwise write it without one."#,
+    prompt_structure!(),
+    r#"`- [ ] Owner: task (due date if one was given)`, or `- [ ] task` when the owner is not clear. Write "None." if there were none."#,
+    prompt_tail!(),
+);
+
+/// The default summary prompt for a Transcript: the Room variant when every Segment is from the Room Track,
+/// otherwise the two-Track one.
+pub fn default_template(transcript: &[Segment]) -> &'static str {
+    let room_only = !transcript.is_empty() && transcript.iter().all(|s| s.track == Track::Room);
+    if room_only { ROOM_PROMPT_TEMPLATE } else { DEFAULT_PROMPT_TEMPLATE }
+}
 
 /// The placeholders a summary prompt template can use.
 pub const PLACEHOLDERS: [&str; 7] =
@@ -172,7 +216,8 @@ fn title_of(line: &str) -> Option<String> {
 /// The user's summary settings.
 #[derive(Debug, Clone)]
 pub struct SummarySettings {
-    pub template: String,
+    /// The prompt template the user set in Settings; `None` uses the default for the Tracks the Meeting has.
+    pub template: Option<String>,
     pub display_name: String,
 }
 
@@ -199,7 +244,8 @@ pub async fn summarize_meeting(
         transcript: &transcript,
         notes: &notes,
     };
-    let billed = summarizer.summarize(&build_prompt(&settings.template, &input)).await;
+    let template = settings.template.as_deref().unwrap_or_else(|| default_template(&transcript));
+    let billed = summarizer.summarize(&build_prompt(template, &input)).await;
     spend.record(Some(id), SpendKind::Summary, billed.usage.as_ref());
     let reply = billed.result?;
     let summary = parse_response(&reply);

@@ -1,10 +1,15 @@
-//! Turning both Tracks' transcribed Chunks into one Transcript.
+//! Turning every recorded Track's transcribed Chunks into one Transcript.
 //!
 //! ```text
 //! You words    ─▶ TrackAssembler ─▶ EchoFilter ─▶ Segments ─┐
-//!                                       ▲                     ├─▶ Interleaver ─▶ Transcript, in time order
-//! Others words ─▶ TrackAssembler ───────┴──────▶ Segments ─┘
+//!                                       ▲                     │
+//! Others words ─▶ TrackAssembler ───────┴──────▶ Segments ─┼─▶ Interleaver ─▶ Transcript, in time order
+//!                                                             │
+//! Room words   ─▶ TrackAssembler ─────────────▶ Segments ─┘
 //! ```
+//!
+//! Echo dedupe only has work to do when both You and Others are recorded: without Others, You passes straight
+//! through, and the Room Track is never filtered.
 
 use std::collections::HashMap;
 
@@ -29,7 +34,7 @@ impl TranscriptBuilder {
             config,
             assemblers: tracks.iter().map(|&t| (t, TrackAssembler::new(t, config))).collect(),
             echo: EchoFilter::new(echo_window, config.pause),
-            interleaver: Interleaver::new(),
+            interleaver: Interleaver::new(tracks),
         };
         // A Track without an input never reports, so it must not hold the other back.
         for track in Track::ALL.into_iter().filter(|t| !tracks.contains(t)) {
@@ -70,6 +75,10 @@ impl TranscriptBuilder {
     fn route(&mut self, track: Track, words: Vec<Word>, watermark: f64) -> Vec<Segment> {
         let mut released = Vec::new();
         let you_words = match track {
+            Track::Room => {
+                let room = segments(Track::Room, &words, &self.config);
+                return self.interleaver.push(Track::Room, room, watermark);
+            }
             Track::Others => {
                 let others = segments(Track::Others, &words, &self.config);
                 released.extend(self.interleaver.push(Track::Others, others, watermark));

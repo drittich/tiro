@@ -341,3 +341,25 @@ fn a_name_with_an_extension_is_saved_as_typed() {
     assert_eq!(markdown_path(Path::new("/tmp/out/notes.md")), PathBuf::from("/tmp/out/notes.md"));
     assert_eq!(markdown_path(Path::new("/tmp/out/notes.txt")), PathBuf::from("/tmp/out/notes.txt"));
 }
+
+#[test]
+fn room_segments_are_labelled_room() {
+    let meeting = meeting();
+    let transcript = vec![
+        Segment { track: Track::Room, start: 2.0, end: 4.0, text: "Shall we begin?".into(), speaker: None },
+        Segment { track: Track::Room, start: 5.0, end: 6.0, text: "Go ahead.".into(), speaker: Some(2) },
+    ];
+    let markdown = render_markdown(&ExportInput {
+        meeting: &meeting,
+        summary: None,
+        notes: "",
+        transcript: &transcript,
+        display_name: "Darcy",
+        screenshots: ExportScreenshots::None,
+    });
+
+    assert!(
+        markdown.ends_with("## Transcript\n\n**[00:02] Room:** Shall we begin?\n\n**[00:05] Room (Speaker 2):** Go ahead.\n"),
+        "{markdown}"
+    );
+}

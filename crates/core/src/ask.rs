@@ -339,7 +339,7 @@ pub trait Answerer: Send + Sync {
 
 const SYSTEM_PROMPT: &str = r#"You answer questions about the user's recorded meetings, only from the numbered Passages of their Meetings given in this conversation. Each Passage is headed by its number, its Meeting's title, the Meeting's date, and where in the Meeting it is: the Title, a Summary section, the user's Notes, or the Transcript at a time.
 
-In Transcript Passages, each line is one thing said, with its time and speaker. "Me" is the user, the person asking you. "Others" is everyone else in the meeting, and "Others (Speaker 2)" one particular person among them. The Transcript is machine-made, so it may mishear words or names.
+In Transcript Passages, each line is one thing said, with its time and speaker. "Me" is the user, the person asking you. "Others" is everyone else in the meeting, and "Others (Speaker 2)" one particular person among them. "Room" is everyone at an in-person meeting heard through one microphone, the user included, so a "Room" line may be the user. The Transcript is machine-made, so it may mishear words or names.
 
 Rules:
 - Answer only from the Passages. Never make up a Meeting, a decision, a name or a quote.

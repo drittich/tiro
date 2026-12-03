@@ -11,8 +11,12 @@ One recorded session, from start to stop, together with everything produced from
 _Avoid_: Call, session, recording
 
 **Track**:
-One of the two audio sources of a Meeting: **You** (the user's microphone) or **Others** (everything the remote participants say).
+One audio source of a Meeting: **You** (the user's microphone), **Others** (everything the remote participants say) or **Room**. A desktop Meeting has You and Others; a phone Meeting has only Room.
 _Avoid_: Channel, stream, source
+
+**Room**:
+The Track of an in-person Meeting recorded on the phone: everything one microphone in the room hears, the user included, with nobody's lines marked as theirs.
+_Avoid_: Ambient, in-person track, table mic
 
 **Chunk**:
 A short slice of one Track's audio, bounded by pauses, that is sent for transcription as a unit.
@@ -41,7 +45,7 @@ A timestamped span of transcribed text attributed to one Track, and optionally t
 _Avoid_: Line, utterance, chunk
 
 **Speaker**:
-A distinct remote voice within the Others Track, identified only by an index unless the user names it.
+A distinct voice within the Others or Room Track, identified only by an index unless the user names it.
 _Avoid_: Participant, attendee
 
 **Display name**:
@@ -49,7 +53,7 @@ The name the user goes by in the Transcript and Summary in place of the You Trac
 _Avoid_: Username, user name, nickname
 
 **Transcript**:
-The ordered set of Segments for a Meeting, interleaving both Tracks on one timeline.
+The ordered set of Segments for a Meeting, interleaving its Tracks on one timeline.
 _Avoid_: Captions, log
 
 **Screenshot**:

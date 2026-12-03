@@ -165,7 +165,7 @@ impl Summarizer for FakeSummarizer {
 }
 
 fn settings() -> SummarySettings {
-    SummarySettings { template: DEFAULT_PROMPT_TEMPLATE.into(), display_name: "Darcy".into() }
+    SummarySettings { template: None, display_name: "Darcy".into() }
 }
 
 fn ledger(dir: &tempfile::TempDir) -> SpendLedger {
@@ -284,6 +284,52 @@ async fn summarizing_records_what_the_summary_cost_against_the_meeting() {
     assert_eq!(entries[0].meeting_id.as_deref(), Some(meeting.id.as_str()));
     assert_eq!(entries[0].kind, SpendKind::Summary);
     assert_eq!(entries[0].usage.cost, 0.12);
+}
+
+/// Summarizes a Meeting with this Transcript and returns the prompt sent to the model.
+async fn prompt_for(transcript: &[Segment], settings: &SummarySettings) -> String {
+    let (dir, store) = store();
+    let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
+    store.append_segments(&meeting, transcript).unwrap();
+    let fake = FakeSummarizer::replying(Ok("Title: Coffee\n\n## TL;DR\nTalked."));
+    summarize_meeting(&store, &meeting.id, &fake, settings, &ledger(&dir)).await.unwrap();
+    let prompt = fake.prompts.lock().unwrap()[0].clone();
+    prompt
+}
+
+#[tokio::test]
+async fn a_room_only_meeting_is_summarized_as_one_room_microphone_with_the_user_among_the_speakers() {
+    let transcript = [seg(Track::Room, 1.0, 3.0, "Thanks for coming in."), seg(Track::Room, 4.0, 6.0, "I'll send the quote by Friday.")];
+
+    let prompt = prompt_for(&transcript, &settings()).await;
+
+    assert!(prompt.contains("[00:01] Room: Thanks for coming in.\n[00:04] Room: I'll send the quote by Friday."), "{prompt}");
+    assert!(prompt.contains("one microphone in a room"), "{prompt}");
+    assert!(prompt.contains("Darcy, the user, is one of the speakers, but their lines are not marked"), "{prompt}");
+    assert!(prompt.contains("only when the Transcript or the Notes make the owner clear"), "{prompt}");
+    assert!(!prompt.contains("Others"), "there is no Others Track: {prompt}");
+    assert!(prompt.contains("Never drop exploratory discussion"), "the rest of the prompt is the same: {prompt}");
+    assert!(!prompt.contains("{{"), "unfilled placeholder: {prompt}");
+}
+
+#[tokio::test]
+async fn a_desktop_meeting_keeps_the_two_track_prompt() {
+    let transcript = [seg(Track::Others, 1.0, 2.0, "Hi."), seg(Track::You, 3.0, 4.0, "Hello.")];
+
+    let prompt = prompt_for(&transcript, &settings()).await;
+
+    assert_eq!(prompt, build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, "")));
+    assert!(!prompt.contains("one microphone in a room"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_user_edited_template_still_wins_for_a_room_only_meeting() {
+    let transcript = [seg(Track::Room, 1.0, 3.0, "Thanks for coming in.")];
+    let edited = SummarySettings { template: Some("Summarize {{title}}:\n{{transcript}}".into()), display_name: "Darcy".into() };
+
+    let prompt = prompt_for(&transcript, &edited).await;
+
+    assert_eq!(prompt, "Summarize Manual — 2026-10-17 14:05:\n[00:01] Room: Thanks for coming in.\n");
 }
 
 #[tokio::test]
