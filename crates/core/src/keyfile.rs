@@ -17,11 +17,6 @@ pub enum KeyError {
     Io(String),
 }
 
-/// `$XDG_CONFIG_HOME/tiro/openrouter.key`, defaulting to `~/.config/tiro/openrouter.key`.
-pub fn default_key_path() -> PathBuf {
-    crate::xdg::config_home().join("tiro").join("openrouter.key")
-}
-
 /// The key file as the Linux [`SecretStore`].
 #[derive(Debug, Clone)]
 pub struct Keyfile {

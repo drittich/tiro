@@ -119,7 +119,7 @@ async fn live_a_paraphrase_with_no_word_in_common_finds_the_meeting_it_means() {
     if std::env::var("TIRO_LIVE_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let key = tiro_core::keyfile::read_key(&tiro_core::keyfile::default_key_path()).unwrap();
+    let key = tiro_core::platform::Platform::linux().secrets.read_key().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = MeetingStore::open(&dir.path().join("meetings"), &dir.path().join("index.sqlite")).unwrap();
     let spend = SpendLedger::new(dir.path().join("spend.jsonl"));

@@ -277,7 +277,7 @@ async fn live_openrouter_transcribes_a_fixture_chunk() {
     if std::env::var("TIRO_LIVE_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let key = tiro_core::keyfile::read_key(&tiro_core::keyfile::default_key_path()).unwrap();
+    let key = tiro_core::platform::Platform::linux().secrets.read_key().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let wav = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/others-62s.wav");
     let samples: Vec<i16> = hound::WavReader::open(wav).unwrap().into_samples().map(Result::unwrap).take(16_000 * 10).collect();

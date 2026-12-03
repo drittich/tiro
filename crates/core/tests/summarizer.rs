@@ -261,7 +261,7 @@ async fn live_summary_of_a_brainstorm_keeps_every_explored_idea_in_discussion() 
     if std::env::var("TIRO_LIVE_TESTS").as_deref() != Ok("1") {
         return;
     }
-    let key = tiro_core::keyfile::read_key(&tiro_core::keyfile::default_key_path()).unwrap();
+    let key = tiro_core::platform::Platform::linux().secrets.read_key().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = MeetingStore::open(&dir.path().join("meetings"), &dir.path().join("index.sqlite")).unwrap();
     let meeting = store.create("Manual", chrono::DateTime::parse_from_rfc3339("2026-10-17T14:05:00-04:00").unwrap()).unwrap();
