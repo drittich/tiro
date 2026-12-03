@@ -79,7 +79,7 @@ fn segments_are_appended_to_transcript_jsonl_in_the_adr_0005_schema() {
 #[test]
 fn a_room_segment_is_stored_as_room_and_reads_back() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
 
     let room = Segment { track: Track::Room, start: 2.0, end: 4.5, text: "Shall we begin?".into(), speaker: None };
