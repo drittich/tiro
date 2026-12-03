@@ -10,6 +10,7 @@ mod jobs;
 mod kwin;
 mod local;
 mod notes;
+mod platform;
 mod recorder;
 mod screenshot_protocol;
 mod screenshots;
@@ -25,8 +26,6 @@ mod window_state;
 use std::sync::{Arc, Mutex};
 
 use tiro_core::acks::Acks;
-use tiro_core::spend::SpendLedger;
-use tiro_core::store::MeetingStore;
 use tauri::{Emitter, Manager, WindowEvent};
 
 use recorder::AppState;
@@ -54,8 +53,9 @@ fn main() {
         return;
     };
 
-    let data = settings::data_dir();
-    let store = Arc::new(MeetingStore::open(&data.join("meetings"), &data.join("index.sqlite")).expect("open the Meeting store"));
+    platform::init(tiro_core::platform::Platform::linux());
+    let data = &platform::get().data;
+    let store = Arc::new(data.open_store().expect("open the Meeting store"));
     // The index is only a cache of the folders (ADR-0005), so refresh it on every launch.
     if let Err(e) = store.rebuild_index() {
         tracing::warn!("could not rebuild the Meeting index: {e}");
@@ -84,7 +84,7 @@ fn main() {
         .manage(local::Downloads::default())
         .manage(AppState {
             store,
-            spend: Arc::new(SpendLedger::new(data.join("spend.jsonl"))),
+            spend: Arc::new(data.spend_ledger()),
             active: Mutex::new(None),
             jobs: Mutex::default(),
             acks: Acks::default(),

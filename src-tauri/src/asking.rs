@@ -4,7 +4,6 @@ use std::sync::Mutex;
 
 use tauri::ipc::Channel;
 use tiro_core::ask::{self, Answer, AskEvent, Asking, Conversation};
-use tiro_core::keyfile::{default_key_path, read_key};
 use tiro_core::openrouter::{OpenRouterAnswerer, DEFAULT_BASE_URL};
 use tiro_core::search::Meaning;
 
@@ -45,7 +44,7 @@ impl AskConversation {
 /// The Answerer for the key and the Ask model in Settings, or why asking is off.
 pub fn answerer() -> Result<OpenRouterAnswerer, String> {
     let model = settings::load().ask_model.trim().to_owned();
-    let key = read_key(&default_key_path()).map_err(|_| "Asking is off: set an OpenRouter API key in Settings.".to_owned())?;
+    let key = crate::platform::get().secrets.read_key().map_err(|_| "Asking is off: set an OpenRouter API key in Settings.".to_owned())?;
     if model.is_empty() {
         return Err("Asking is off: choose an Ask model in Settings.".into());
     }

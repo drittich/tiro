@@ -126,7 +126,7 @@ fn load() -> Option<WindowState> {
 }
 
 fn path() -> PathBuf {
-    xdg::config_home().join("tiro").join("window.json")
+    crate::platform::get().config.join("window.json")
 }
 
 fn area(monitor: &tauri::Monitor) -> Area {

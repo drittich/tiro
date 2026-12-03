@@ -1,4 +1,5 @@
 use chrono::{DateTime, FixedOffset, Utc};
+use tiro_core::platform::DataFolder;
 use tiro_core::spend::{meeting_spend, parse_ledger, spend_summary, MeetingSpend, SpendKind, SpendLedger, Usage};
 
 /// Sums of USD amounts, to within a millionth of a cent.
@@ -110,7 +111,7 @@ fn usage(cost: f64) -> Usage {
 #[test]
 fn recorded_requests_are_appended_and_read_back_with_their_meeting_and_kind() {
     let dir = tempfile::tempdir().unwrap();
-    let ledger = SpendLedger::new(dir.path().join("spend.jsonl"));
+    let ledger = DataFolder::new(dir.path().to_owned()).spend_ledger();
     assert!(ledger.entries().is_empty(), "no ledger yet");
 
     let before = Utc::now();
@@ -118,7 +119,7 @@ fn recorded_requests_are_appended_and_read_back_with_their_meeting_and_kind() {
     ledger.record(None, SpendKind::Summary, None);
     ledger.record(None, SpendKind::Tags, Some(&usage(0.01)));
 
-    let entries = SpendLedger::new(dir.path().join("spend.jsonl")).entries();
+    let entries = DataFolder::new(dir.path().to_owned()).spend_ledger().entries();
     assert_eq!(entries.len(), 2, "a request with no reported cost isn't recorded");
     assert_eq!(entries[0].meeting_id.as_deref(), Some("2026-10-22-0900-manual"));
     assert_eq!(entries[0].kind, SpendKind::Transcription);
@@ -151,7 +152,7 @@ fn a_ledger_that_cannot_be_written_does_not_fail_the_request() {
 #[test]
 fn listeners_hear_each_recorded_entry() {
     let dir = tempfile::tempdir().unwrap();
-    let ledger = SpendLedger::new(dir.path().join("spend.jsonl"));
+    let ledger = DataFolder::new(dir.path().to_owned()).spend_ledger();
     let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = heard.clone();
     ledger.on_record(move |entry| sink.lock().unwrap().push(entry.meeting_id.clone()));

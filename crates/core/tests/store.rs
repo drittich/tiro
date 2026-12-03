@@ -1,5 +1,6 @@
 use chrono::{DateTime, FixedOffset};
-use tiro_core::store::{MeetingStatus, MeetingStore};
+use tiro_core::platform::DataFolder;
+use tiro_core::store::MeetingStatus;
 use tiro_core::summary::Summary;
 use tiro_core::transcript::{Segment, Track};
 
@@ -9,21 +10,23 @@ fn at(s: &str) -> DateTime<FixedOffset> {
 
 struct Env {
     _dir: tempfile::TempDir,
+    data: DataFolder,
     root: std::path::PathBuf,
     db: std::path::PathBuf,
 }
 
 fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
+    let data = DataFolder::new(dir.path().to_owned());
     let root = dir.path().join("meetings");
     let db = dir.path().join("index.sqlite");
-    Env { _dir: dir, root, db }
+    Env { _dir: dir, data, root, db }
 }
 
 #[test]
 fn a_new_meeting_gets_a_dated_folder_and_a_default_title() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
 
     let meeting = store.create("Manual", at("2026-10-17T14:05:33-04:00")).unwrap();
 
@@ -40,7 +43,7 @@ fn a_new_meeting_gets_a_dated_folder_and_a_default_title() {
 #[test]
 fn meetings_started_in_the_same_minute_get_separate_folders() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
 
     let first = store.create("Manual", at("2026-10-17T14:05:01-04:00")).unwrap();
     let second = store.create("Manual", at("2026-10-17T14:05:40-04:00")).unwrap();
@@ -52,7 +55,7 @@ fn meetings_started_in_the_same_minute_get_separate_folders() {
 #[test]
 fn segments_are_appended_to_transcript_jsonl_in_the_adr_0005_schema() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
 
     let first = Segment { track: Track::Others, start: 1.5, end: 3.25, text: "Hi all.".into(), speaker: None };
@@ -90,7 +93,7 @@ fn a_room_segment_is_stored_as_room_and_reads_back() {
 #[test]
 fn finishing_a_meeting_records_its_end_and_status() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
 
     store.set_status(&meeting.id, MeetingStatus::Complete, Some(at("2026-10-17T14:35:00-04:00"))).unwrap();
@@ -103,7 +106,7 @@ fn finishing_a_meeting_records_its_end_and_status() {
 #[test]
 fn the_list_is_newest_first() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     store.create("Manual", at("2026-10-16T09:00:00-04:00")).unwrap();
     store.create("Manual", at("2026-10-17T09:00:00-04:00")).unwrap();
 
@@ -115,7 +118,7 @@ fn the_list_is_newest_first() {
 fn a_lost_index_is_rebuilt_from_the_meeting_folders() {
     let env = env();
     let before = {
-        let store = MeetingStore::open(&env.root, &env.db).unwrap();
+        let store = env.data.open_store().unwrap();
         store.create("Manual", at("2026-10-16T09:00:00-04:00")).unwrap();
         let m = store.create("Manual", at("2026-10-17T09:00:00-04:00")).unwrap();
         store.set_status(&m.id, MeetingStatus::Complete, Some(at("2026-10-17T10:00:00-04:00"))).unwrap();
@@ -124,7 +127,7 @@ fn a_lost_index_is_rebuilt_from_the_meeting_folders() {
     std::fs::remove_file(&env.db).unwrap();
     std::fs::create_dir_all(env.root.join("not-a-meeting")).unwrap();
 
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     assert!(store.list().unwrap().is_empty());
     store.rebuild_index().unwrap();
 
@@ -134,7 +137,7 @@ fn a_lost_index_is_rebuilt_from_the_meeting_folders() {
 #[test]
 fn meetings_left_recording_or_transcribing_by_a_previous_run_are_marked_incomplete() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let recording = store.create("Manual", at("2026-10-17T09:00:00-04:00")).unwrap();
     let transcribing = store.create("Manual", at("2026-10-17T10:00:00-04:00")).unwrap();
     let done = store.create("Manual", at("2026-10-17T11:00:00-04:00")).unwrap();
@@ -153,7 +156,7 @@ fn meetings_left_recording_or_transcribing_by_a_previous_run_are_marked_incomple
 #[test]
 fn a_meeting_can_be_retitled() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
 
     store.set_title(&meeting.id, "  Pricing brainstorm ").unwrap();
@@ -168,7 +171,7 @@ fn a_meeting_can_be_retitled() {
 #[test]
 fn a_summary_titles_the_meeting_until_the_user_renames_it() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     let titled = |title: &str| Summary { suggested_title: Some(title.into()), markdown: "## TL;DR\nTiers.\n".into() };
 
@@ -192,7 +195,7 @@ fn a_summary_titles_the_meeting_until_the_user_renames_it() {
 #[test]
 fn a_meeting_file_from_before_titles_were_applied_keeps_a_title_the_user_gave() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let renamed = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     let untouched = store.create("Zoom", at("2026-10-17T15:05:00-04:00")).unwrap();
     // Older files have no `renamed` field.
@@ -217,7 +220,7 @@ fn a_meeting_file_from_before_titles_were_applied_keeps_a_title_the_user_gave() 
 #[test]
 fn a_blank_title_is_refused() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
 
     assert!(store.set_title(&meeting.id, "   ").is_err());
@@ -227,7 +230,7 @@ fn a_blank_title_is_refused() {
 #[test]
 fn a_meeting_without_notes_has_empty_notes() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     assert_eq!(store.notes(&meeting).unwrap(), "");
     std::fs::write(meeting.dir.join("notes.md"), "# mine\n").unwrap();
@@ -238,7 +241,7 @@ fn a_meeting_without_notes_has_empty_notes() {
 fn notes_are_saved_to_notes_md_and_survive_a_restart() {
     let env = env();
     let meeting = {
-        let store = MeetingStore::open(&env.root, &env.db).unwrap();
+        let store = env.data.open_store().unwrap();
         let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
         store.write_notes(&meeting, "- ask about pricing\n").unwrap();
         store.write_notes(&meeting, "- ask about pricing\n- **tiers**\n").unwrap();
@@ -247,7 +250,7 @@ fn notes_are_saved_to_notes_md_and_survive_a_restart() {
     assert_eq!(std::fs::read_to_string(meeting.dir.join("notes.md")).unwrap(), "- ask about pricing\n- **tiers**\n");
 
     // The app restarts mid-Meeting.
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     store.mark_interrupted().unwrap();
     let meeting = store.get(&meeting.id).unwrap();
     assert_eq!(store.notes(&meeting).unwrap(), "- ask about pricing\n- **tiers**\n");
@@ -259,7 +262,7 @@ fn notes_are_saved_to_notes_md_and_survive_a_restart() {
 #[test]
 fn deleting_a_meeting_removes_its_folder_and_index_row() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let kept = store.create("Manual", at("2026-10-17T13:00:00-04:00")).unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     store.write_notes(&meeting, "Agenda").unwrap();
@@ -275,7 +278,7 @@ fn deleting_a_meeting_removes_its_folder_and_index_row() {
 #[test]
 fn delete_only_removes_meeting_folders() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     let stray = env.root.join("not-a-meeting");
     std::fs::create_dir(&stray).unwrap();
@@ -293,7 +296,7 @@ fn delete_only_removes_meeting_folders() {
 #[test]
 fn tags_are_kept_in_meeting_json_and_listed_and_a_meeting_json_without_them_still_loads() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     assert_eq!(store.get(&meeting.id).unwrap().tags, None, "never tagged");
 
@@ -314,7 +317,7 @@ fn tags_are_kept_in_meeting_json_and_listed_and_a_meeting_json_without_them_stil
 fn an_index_from_before_tags_gets_them_on_rebuild() {
     let env = env();
     let meeting = {
-        let store = MeetingStore::open(&env.root, &env.db).unwrap();
+        let store = env.data.open_store().unwrap();
         let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
         store.set_tags(&meeting.id, &["Hiring".to_owned()]).unwrap();
         meeting
@@ -323,7 +326,7 @@ fn an_index_from_before_tags_gets_them_on_rebuild() {
     conn.execute_batch("ALTER TABLE meetings DROP COLUMN tags;").unwrap();
     drop(conn);
 
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     store.rebuild_index().unwrap();
 
     assert_eq!(store.list().unwrap()[0].tags, Some(vec!["Hiring".to_owned()]));
@@ -333,7 +336,7 @@ fn an_index_from_before_tags_gets_them_on_rebuild() {
 #[test]
 fn a_new_summary_clears_the_tags_of_the_old_one() {
     let env = env();
-    let store = MeetingStore::open(&env.root, &env.db).unwrap();
+    let store = env.data.open_store().unwrap();
     let meeting = store.create("Manual", at("2026-10-17T14:05:00-04:00")).unwrap();
     store.set_tags(&meeting.id, &["Hiring".to_owned()]).unwrap();
 

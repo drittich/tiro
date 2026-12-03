@@ -2,7 +2,6 @@
 //! Tags. Also the same jobs on demand ("Retry failed Chunks", "Re-summarize"), and tagging, at startup, the Meetings
 //! summarized but never tagged.
 
-use tiro_core::keyfile::{default_key_path, read_key};
 use tiro_core::openrouter::{OpenRouterSummarizer, DEFAULT_BASE_URL};
 use tiro_core::pipeline::PipelineConfig;
 use tiro_core::retry::{retry_failed_chunks, RetryReport};
@@ -67,9 +66,9 @@ pub async fn after_recording(app: AppHandle, meeting_id: String) {
 /// reused by the next. When the tagging rules have changed, first clears every Meeting's Tags so all are tagged again. Stops at the first failed request: the rest wait for the next startup.
 pub fn tag_in_background(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let Ok(key) = read_key(&default_key_path()) else { return };
+        let Ok(key) = crate::platform::get().secrets.read_key() else { return };
         let store = app.state::<AppState>().store.clone();
-        match clear_outdated_tags(&store, &settings::data_dir()) {
+        match clear_outdated_tags(&store, crate::platform::get().data.root()) {
             Ok(true) => tracing::info!("cleared every Meeting's Tags to tag them again under the current rules"),
             Ok(false) => {}
             Err(e) => tracing::warn!("could not clear outdated Tags: {e}"),
@@ -120,7 +119,7 @@ async fn summarize(app: &AppHandle, meeting_id: &str) -> Result<Summary, String>
     let settings = settings::load();
     let store = app.state::<AppState>().store.clone();
     let spend = app.state::<AppState>().spend.clone();
-    let summarizer = read_key(&default_key_path())
+    let summarizer = crate::platform::get().secrets.read_key()
         .map(|key| OpenRouterSummarizer::new(DEFAULT_BASE_URL.into(), key, settings.summary_model.clone()));
     let result = match &summarizer {
         Ok(summarizer) => {
