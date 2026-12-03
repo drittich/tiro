@@ -91,7 +91,7 @@ Transcript:
 
 /// The summary prompt for a Meeting recorded as You and Others (ADR-0002). Settings can replace it; the
 /// placeholders are listed in `PLACEHOLDERS`.
-pub const DEFAULT_PROMPT_TEMPLATE: &str = concat!(
+pub const TWO_TRACK_PROMPT_TEMPLATE: &str = concat!(
     prompt_head!(),
     r#"The Transcript below interleaves two sources. Lines labelled "{{display_name}}" are the user's own microphone; lines labelled "Others" are everyone else in the meeting. "{{display_name}}" is the user: write action items they own with their name, and write about them in the third person."#,
     prompt_structure!(),
@@ -114,7 +114,7 @@ pub const ROOM_PROMPT_TEMPLATE: &str = concat!(
 /// otherwise the two-Track one.
 pub fn default_template(transcript: &[Segment]) -> &'static str {
     let room_only = !transcript.is_empty() && transcript.iter().all(|s| s.track == Track::Room);
-    if room_only { ROOM_PROMPT_TEMPLATE } else { DEFAULT_PROMPT_TEMPLATE }
+    if room_only { ROOM_PROMPT_TEMPLATE } else { TWO_TRACK_PROMPT_TEMPLATE }
 }
 
 /// The placeholders a summary prompt template can use.

@@ -6,7 +6,7 @@ use tiro_core::spend::{Billed, SpendKind, SpendLedger, Usage};
 use tiro_core::store::MeetingStore;
 use tiro_core::summary::{
     build_prompt, parse_response, summarize_meeting, Summarizer, SummarizeError, Summary, SummaryInput, SummarySettings,
-    DEFAULT_PROMPT_TEMPLATE,
+    TWO_TRACK_PROMPT_TEMPLATE,
 };
 use tiro_core::transcript::{Segment, Track};
 
@@ -31,7 +31,7 @@ fn input<'a>(transcript: &'a [Segment], notes: &'a str) -> SummaryInput<'a> {
 #[test]
 fn the_default_prompt_asks_for_every_section_in_order_and_never_to_drop_exploratory_discussion() {
     let transcript = [seg(Track::Others, 1.0, 2.0, "Hi.")];
-    let prompt = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, ""));
+    let prompt = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&transcript, ""));
 
     let order = ["Title:", "## TL;DR", "## Discussion", "## Key points", "## Decisions", "## Action items", "## Open questions"];
     let positions: Vec<usize> = order.iter().map(|s| prompt.find(s).unwrap_or_else(|| panic!("missing {s}"))).collect();
@@ -47,7 +47,7 @@ fn the_transcript_is_timestamped_and_you_is_the_display_name() {
         seg(Track::You, 4.0, 5.0, "Sure."),
         Segment { track: Track::Others, start: 3725.0, end: 3727.0, text: "Thanks all.".into(), speaker: Some(2) },
     ];
-    let prompt = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, ""));
+    let prompt = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&transcript, ""));
 
     assert!(prompt.contains("[00:01] Others: Shall we start?\n[00:04] Darcy: Sure.\n[1:02:05] Others (Speaker 2): Thanks all."), "{prompt}");
     assert!(prompt.contains("\"Darcy\" is the user"), "explains who Darcy is: {prompt}");
@@ -58,7 +58,7 @@ fn without_a_display_name_the_user_is_called_you() {
     let transcript = [seg(Track::You, 4.0, 5.0, "Sure.")];
     let mut input = input(&transcript, "");
     input.display_name = "  ";
-    let prompt = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input);
+    let prompt = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input);
     assert!(prompt.contains("[00:04] You: Sure."), "{prompt}");
 }
 
@@ -68,8 +68,8 @@ fn the_prompt_says_how_long_the_meeting_was_and_scales_the_target_length_with_it
     let long: Vec<Segment> =
         (0..600).map(|i| seg(Track::Others, i as f64 * 6.0, i as f64 * 6.0 + 5.0, &"word ".repeat(15))).collect();
 
-    let short_prompt = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&short, ""));
-    let long_prompt = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&long, ""));
+    let short_prompt = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&short, ""));
+    let long_prompt = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&long, ""));
 
     assert!(short_prompt.contains("about 2 minutes"), "{short_prompt}");
     assert!(long_prompt.contains("about 60 minutes"), "{long_prompt}");
@@ -85,11 +85,11 @@ fn the_prompt_says_how_long_the_meeting_was_and_scales_the_target_length_with_it
 fn notes_go_in_as_the_users_own_notes_which_take_priority() {
     let transcript = [seg(Track::Others, 1.0, 2.0, "Hi.")];
 
-    let with = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, "- Ask Sam about the budget\n"));
+    let with = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&transcript, "- Ask Sam about the budget\n"));
     assert!(with.contains("the user's own notes, which take priority over the Transcript"), "{with}");
     assert!(with.contains("- Ask Sam about the budget"), "{with}");
 
-    let without = build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, "  \n"));
+    let without = build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&transcript, "  \n"));
     assert!(!without.contains("take priority over the Transcript:"), "{without}");
     assert!(without.contains("The user took no Notes"), "{without}");
 }
@@ -318,7 +318,7 @@ async fn a_desktop_meeting_keeps_the_two_track_prompt() {
 
     let prompt = prompt_for(&transcript, &settings()).await;
 
-    assert_eq!(prompt, build_prompt(DEFAULT_PROMPT_TEMPLATE, &input(&transcript, "")));
+    assert_eq!(prompt, build_prompt(TWO_TRACK_PROMPT_TEMPLATE, &input(&transcript, "")));
     assert!(!prompt.contains("one microphone in a room"), "{prompt}");
 }
 
