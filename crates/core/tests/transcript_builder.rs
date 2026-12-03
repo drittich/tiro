@@ -97,6 +97,19 @@ fn without_an_others_track_you_passes_straight_through() {
 }
 
 #[test]
+fn the_room_track_is_never_echo_and_never_dedupes_you() {
+    let mut b = TranscriptBuilder::new(&[Track::You, Track::Room], config(), 1.0);
+
+    let mut out = b.accept(Track::Room, span(0, 0.0, 20.0), vec![w("Shall", 3.0, 3.3), w("we", 3.3, 3.5), w("start?", 3.5, 3.9)]);
+    out.extend(b.accept(Track::You, span(0, 0.0, 20.0), vec![w("Shall", 3.0, 3.3), w("we", 3.3, 3.5), w("start?", 3.5, 3.9)]));
+    out.extend(b.drain(Track::Room));
+    out.extend(b.drain(Track::You));
+
+    assert_eq!(texts(&out, Track::Room), vec!["Shall we start?"]);
+    assert_eq!(texts(&out, Track::You), vec!["Shall we start?"], "echo dedupe needs both You and Others");
+}
+
+#[test]
 fn a_silent_track_does_not_hold_the_other_back() {
     let mut b = builder();
 
