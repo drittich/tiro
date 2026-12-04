@@ -26,7 +26,10 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
+import android.media.AudioManager
+import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
@@ -39,6 +42,13 @@ import javax.crypto.spec.GCMParameterSpec
 @InvokeArg
 class NewKey {
   lateinit var key: String
+}
+
+@InvokeArg
+class StartCapture {
+  /** The chosen headset mic's key ([InputDevices]); null records with the phone's microphones. */
+  var device: String? = null
+  lateinit var onEvent: Channel
 }
 
 /** A Meeting's Markdown export, rendered by the core: its file name and contents. */
@@ -117,11 +127,26 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun allowed(alias: String) = getPermissionState(alias) == PermissionState.GRANTED
 
-  /** Starts the recording service and hands Rust the read end of the pipe the room audio arrives on. */
+  /** The connected headset mics that can record instead of the phone's own, as `{devices: [{key, name}]}`. */
+  @Command
+  fun listInputDevices(invoke: Invoke) {
+    val devices = JSArray()
+    InputDevices.list(activity.getSystemService(AudioManager::class.java)).forEach {
+      devices.put(JSObject().put("key", it.key).put("name", it.name))
+    }
+    invoke.resolve(JSObject().put("devices", devices))
+  }
+
+  /**
+   * Starts the recording service on the chosen mic and hands Rust the read end of the pipe the room audio arrives
+   * on. What happens while it records, such as falling back to the phone's microphones, goes to `onEvent`.
+   */
   @Command
   fun startCapture(invoke: Invoke) {
     try {
-      invoke.resolve(JSObject().put("fd", RecordingService.start(activity)))
+      val args = invoke.parseArgs(StartCapture::class.java)
+      val events = args.onEvent
+      invoke.resolve(JSObject().put("fd", RecordingService.start(activity, args.device) { events.send(it) }))
     } catch (e: Exception) {
       invoke.reject(e.message ?: e.toString())
     }

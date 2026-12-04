@@ -26,6 +26,9 @@ pub struct Settings {
     pub local_model: LocalModel,
     /// PipeWire node name of the microphone for the You Track; `None` follows the system default input.
     pub mic: Option<String>,
+    /// The phone's microphone for the Room Track: a connected headset, wired, Bluetooth or USB, as the Kotlin side
+    /// names it (`bluetooth:Jabra Evolve2`); `None` records with the phone's own microphones.
+    pub phone_mic: Option<String>,
     pub summary_model: String,
     /// The model Passages and queries are embedded with for meaning search; blank turns meaning search off.
     pub embedding_model: String,
@@ -101,6 +104,8 @@ pub struct Applicable {
     pub remove_key: bool,
     /// "Keep recordings". Only the phone offers it so far.
     pub keep_recordings: bool,
+    /// Choosing a headset microphone for the Room Track instead of the phone's own.
+    pub phone_mic: bool,
 }
 
 impl Applicable {
@@ -111,6 +116,7 @@ impl Applicable {
         appearance: true,
         remove_key: false,
         keep_recordings: false,
+        phone_mic: false,
     };
     pub const PHONE: Self = Self {
         desktop_recording: false,
@@ -119,6 +125,7 @@ impl Applicable {
         appearance: false,
         remove_key: true,
         keep_recordings: true,
+        phone_mic: true,
     };
     /// This build's.
     pub const HERE: Self = if cfg!(target_os = "android") { Self::PHONE } else { Self::DESKTOP };
@@ -135,6 +142,7 @@ impl Default for Settings {
             stt_model: DEFAULT_STT_MODEL.into(),
             local_model: LocalModel::default(),
             mic: None,
+            phone_mic: None,
             summary_model: DEFAULT_SUMMARY_MODEL.into(),
             embedding_model: DEFAULT_EMBEDDING_MODEL.into(),
             ask_model: DEFAULT_ASK_MODEL.into(),
@@ -169,12 +177,14 @@ impl Settings {
     }
 
     /// These settings as they take effect where `applicable` says: without Local transcription, Chunks go to the
-    /// cloud, and without the appearance settings, the theme follows the system.
+    /// cloud, without the appearance settings, the theme follows the system, and only the phone records from a chosen
+    /// headset mic.
     pub fn in_effect(self, applicable: Applicable) -> Self {
         Self {
             transcription: if applicable.local_transcription { self.transcription } else { Transcription::Cloud },
             theme: if applicable.appearance { self.theme } else { Theme::System },
             keep_recordings: applicable.keep_recordings && self.keep_recordings,
+            phone_mic: if applicable.phone_mic { self.phone_mic } else { None },
             ..self
         }
     }
@@ -405,6 +415,29 @@ mod tests {
         assert!(saved.clone().in_effect(Applicable::PHONE).pipeline().keep_recordings);
         assert!(!saved.in_effect(Applicable::DESKTOP).pipeline().keep_recordings);
         assert!(!Settings::default().pipeline().keep_recordings, "off until turned on");
+    }
+
+    #[test]
+    fn a_chosen_headset_mic_is_kept_and_used_on_the_phone_only() {
+        let saved = serde_json::to_string(&Settings { phone_mic: Some("bluetooth:Jabra Evolve2".into()), ..Settings::default() }).unwrap();
+        assert!(saved.contains(r#""phoneMic":"bluetooth:Jabra Evolve2""#), "{saved}");
+        let saved: Settings = serde_json::from_str(&saved).unwrap();
+
+        assert_eq!(saved.clone().in_effect(Applicable::PHONE).phone_mic.as_deref(), Some("bluetooth:Jabra Evolve2"));
+        assert_eq!(saved.in_effect(Applicable::DESKTOP).phone_mic, None);
+        assert!(Applicable::PHONE.phone_mic && !Applicable::DESKTOP.phone_mic);
+    }
+
+    #[test]
+    fn the_phone_records_with_its_own_microphones_until_another_is_chosen() {
+        let settings: Settings = serde_json::from_str(r#"{"displayName":"Darcy"}"#).unwrap();
+        assert_eq!(settings.phone_mic, None);
+    }
+
+    #[test]
+    fn the_desktop_microphone_is_unchanged_by_the_phones_choice() {
+        let saved = Settings { mic: Some("alsa_input.usb-Rode".into()), phone_mic: Some("wired:Lapel".into()), ..Settings::default() };
+        assert_eq!(saved.in_effect(Applicable::DESKTOP).mic.as_deref(), Some("alsa_input.usb-Rode"));
     }
 
     #[test]
