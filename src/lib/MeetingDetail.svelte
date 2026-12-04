@@ -23,6 +23,8 @@
   import FindBar from "./FindBar.svelte";
   import { renderMarkdown } from "./markdown";
   import NotesEditor from "./NotesEditor.svelte";
+  import { layout } from "./layout.svelte";
+  import { meetingLength } from "./meetings";
   import NotesSplit from "./NotesSplit.svelte";
   import ScreenshotViewer from "./ScreenshotViewer.svelte";
   import TranscriptView from "./TranscriptView.svelte";
@@ -49,7 +51,7 @@
     onscreenshots?: (meeting: Meeting) => void;
   } = $props();
 
-  let tab = $state<"summary" | "transcript" | "screenshots">("summary");
+  let tab = $state<"summary" | "transcript" | "screenshots" | "notes">("summary");
   let segments = $state<Segment[]>([]);
   let screenshots = $state<ScreenshotView[]>([]);
   let viewer: ScreenshotViewer | undefined = $state();
@@ -156,8 +158,42 @@
         reveal = null;
         tab = place.source;
       }
+      // The phone shows the Notes as a tab of their own rather than beside the others.
+      if (place?.source === "notes" && layout.phone) tab = "notes";
     });
   });
+
+  /** The phone's tabs, in the order they are swiped through. */
+  const PHONE_TABS = [
+    { id: "transcript", label: "Transcript" },
+    { id: "summary", label: "Summary" },
+    { id: "notes", label: "Notes" },
+  ] as const;
+  /** The phone's row of tab panels, scrolled sideways a panel at a time. */
+  let swiper: HTMLElement | undefined = $state();
+
+  /** Whether the panels have been shown once, so later moves animate and the first doesn't. */
+  let swiped = false;
+
+  // The phone: a tab picked, or opened at a Passage, scrolls its panel into view.
+  $effect(() => {
+    const i = PHONE_TABS.findIndex((t) => t.id === tab);
+    if (!swiper || i < 0) return;
+    const left = i * swiper.clientWidth;
+    if (Math.abs(swiper.scrollLeft - left) > 1) swiper.scrollTo({ left, behavior: swiped ? "smooth" : "instant" });
+    swiped = true;
+  });
+
+  /** The phone: once a swipe (or a tab's scroll) comes to rest on a panel, its tab is current. */
+  function onSwipe() {
+    if (!swiper || !swiper.clientWidth) return;
+    const i = Math.round(swiper.scrollLeft / swiper.clientWidth);
+    if (PHONE_TABS[i] && tab !== PHONE_TABS[i].id) {
+      reveal = null;
+      revealMs = null;
+      tab = PHONE_TABS[i].id;
+    }
+  }
 
   // The section's heading at the top of the Summary, once it has loaded.
   $effect(() => {
@@ -466,21 +502,13 @@
     return `${date} · ${timeFormat.format(d)}`;
   });
 
-  /** "31 min", "1 h 5 min", from the start and end times; null until the Meeting has ended. */
-  const duration = $derived.by(() => {
-    if (!meeting.ended_at) return null;
-    const minutes = Math.round((new Date(meeting.ended_at).getTime() - new Date(meeting.started_at).getTime()) / 60000);
-    if (!(minutes >= 0)) return null;
-    if (minutes < 1) return "< 1 min";
-    const h = Math.floor(minutes / 60);
-    return h ? `${h} h ${minutes % 60} min` : `${minutes} min`;
-  });
+  const duration = $derived(meetingLength(meeting));
 
   const status = $derived(STATUS_CHIP[meeting.status]);
   const stopped = $derived(meeting.status === "complete" || meeting.status === "incomplete");
 </script>
 
-<section class="detail">
+<section class="detail" class:phone={layout.phone}>
   <header class="bar">
     <button class="back" onclick={() => onback?.()}>
       <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
@@ -606,6 +634,37 @@
     {/if}
   </div>
 
+  {#if layout.phone}
+    <div class="segmented phone-tabs" role="tablist" aria-label="Meeting views">
+      {#each PHONE_TABS as t (t.id)}
+        <button role="tab" id="tab-{t.id}" aria-controls="panel-{t.id}" aria-selected={tab === t.id} onclick={() => showTab(t.id)}>
+          {t.label}
+        </button>
+      {/each}
+    </div>
+    <!-- One panel per tab, side by side: a sideways swipe moves to the next, as tapping its tab does. -->
+    <div class="swiper" bind:this={swiper} onscrollend={onSwipe}>
+      <div class="panel" id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript" inert={tab !== "transcript"}>
+        <TranscriptView {segments} meetingId={meeting.id} {screenshots} {reveal} {revealMs} ondeleteshot={deleteShot} />
+      </div>
+      <div class="panel" id="panel-summary" role="tabpanel" aria-labelledby="tab-summary" inert={tab !== "summary"}>
+        <div class="summary-scroll" bind:this={summaryScroll}>
+          <article class="summary markdown">
+            {#if summary}
+              {@html renderMarkdown(summary.markdown)}
+            {:else if working}
+              <p class="empty">{working}</p>
+            {:else}
+              <p class="empty">No Summary yet.</p>
+            {/if}
+          </article>
+        </div>
+      </div>
+      <div class="panel notes-panel" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" inert={tab !== "notes"}>
+        <NotesEditor meetingId={meeting.id} column {revealLine} />
+      </div>
+    </div>
+  {:else}
   <NotesSplit>
     {#snippet main()}
       <div class="main-host" bind:this={mainPane}>
@@ -668,6 +727,7 @@
       </div>
     {/snippet}
   </NotesSplit>
+  {/if}
 
   <dialog class="export-choice" bind:this={exportChoice}>
     <form onsubmit={chooseExport}>
@@ -1036,5 +1096,62 @@
     .title {
       font-size: 1.71rem;
     }
+  }
+  /* The phone (layout.svelte.ts): one pane, its tabs swiped through sideways. */
+  .phone .head {
+    padding: 0.86rem 1rem 0.57rem;
+    gap: 0.57rem;
+  }
+  .phone .title {
+    font-size: 1.43rem;
+  }
+  .phone .chips {
+    gap: 0.43rem;
+  }
+  .phone .chips .chip {
+    height: 2rem;
+  }
+  .phone .action {
+    height: 2.86rem;
+  }
+  .phone .menu button {
+    min-height: 3.14rem;
+  }
+  .phone-tabs {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    margin: 0.29rem 1rem 0.57rem;
+  }
+  .phone-tabs > button {
+    padding: 0;
+  }
+  .swiper {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .panel {
+    flex: 0 0 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  .phone .summary-scroll {
+    padding: 0.29rem 1rem 1.71rem;
+  }
+  .phone .summary {
+    font-size: 1rem;
+  }
+  .notes-panel {
+    overflow-y: auto;
   }
 </style>

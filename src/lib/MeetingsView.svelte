@@ -29,14 +29,28 @@
   } from "./api";
   import { live } from "./live.svelte";
   import MeetingDetail from "./MeetingDetail.svelte";
+  import { canDelete, meetingLength, trackJob, type Job } from "./meetings";
+  import SearchSwitch from "./SearchSwitch.svelte";
 
   let {
+    mode = "all",
     openId = null,
     openAt: openPlace = null,
     onlive,
     onask,
     onreturn,
+    onswitch,
+    onsearch,
   }: {
+    /**
+     * "all": the desktop's list with its search box. The phone splits them across two tabs: "list", the Meetings
+     * newest first; "search", the search box and its results.
+     */
+    mode?: "all" | "list" | "search";
+    /** The phone's Search tab: switches to Ask. */
+    onswitch?: () => void;
+    /** The phone's Meetings tab: shows the search, as after a Tag is tapped. */
+    onsearch?: () => void;
     /** A Meeting to open straight away (e.g. from the Live view). */
     openId?: string | null;
     /** Where to open `openId`, as at a cited Passage. */
@@ -70,6 +84,12 @@
   /** Why asking is off, as the Ask button's tooltip; null when it is on. */
   let askOff = $state<string | null>(null);
 
+  /** Retries and Summaries running, by Meeting id; a Meeting can't be deleted during one. */
+  let jobs = $state(new Map<string, Job>());
+  /** The phone: the card whose Rename and Delete are shown (a touch screen can't hover). */
+  let actionsFor = $state<string | null>(null);
+  const phone = $derived(mode !== "all");
+
   /** The `openId` already opened, so a later refresh leaves the Meeting shown as it is. */
   let opened: string | null = null;
 
@@ -102,6 +122,8 @@
 
   // A new Summary may retitle the Meeting and drops the old Tags; tagging it, or tagging at startup, brings new ones.
   function onJobEvent(event: JobEvent) {
+    trackJob(jobs, event);
+    jobs = new Map(jobs);
     const meeting = meetings.find((m) => m.id === event.meetingId) ?? (selected?.id === event.meetingId ? selected : null);
     if (!meeting) return;
     if (event.kind === "summarized") changed({ ...meeting, title: event.title || meeting.title, tags: null });
@@ -117,6 +139,8 @@
     if (!activeTags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
       query = `${query.trim()} ${tagTerm(tag)}`.trim() + " ";
     }
+    // The phone's Meetings tab has no search box: the search is in the Search tab.
+    if (mode === "list") onsearch?.();
   }
 
   function open(meeting: Meeting, at: Place | null = null) {
@@ -134,7 +158,7 @@
 
   // Results follow the typing, debounced. An empty box shows the normal list straight away.
   $effect(() => {
-    const q = query;
+    const q = mode === "list" ? "" : query;
     clearTimeout(searchTimer);
     if (!q.trim()) {
       searchSeq++;
@@ -266,6 +290,9 @@
     { id: "status", label: "Status" },
   ];
 
+  /** The phone lists newest first, with no sort control. */
+  const order = $derived(phone ? { column: "date" as Column, ascending: false } : sort);
+
   /** The same control reverses the order; another starts in its own direction (Date newest first). */
   function sortBy(column: Column) {
     sort = sort.column === column ? { column, ascending: !sort.ascending } : { column, ascending: column !== "date" };
@@ -285,7 +312,7 @@
     });
   });
   const sorted = $derived.by(() => {
-    const { column, ascending } = sort;
+    const { column, ascending } = order;
     const key = (a: MeetingListing, b: MeetingListing) =>
       column === "title" ? collator.compare(a.title, b.title)
       : column === "status" ? collator.compare(a.status, b.status)
@@ -311,7 +338,7 @@
 
   /** Under the Date sort, the sorted Meetings in runs by day; under the others, one group with no heading. */
   const groups = $derived.by(() => {
-    if (sort.column !== "date") return [{ key: "all", label: null, meetings: sorted }];
+    if (order.column !== "date") return [{ key: "all", label: null, meetings: sorted }];
     const runs: { key: string; label: string | null; meetings: MeetingListing[] }[] = [];
     for (const m of sorted) {
       const d = new Date(m.started_at);
@@ -325,12 +352,22 @@
   /** The time under a day heading; the day and time where there are no headings. */
   const started = (m: Meeting) => {
     const d = new Date(m.started_at);
-    return sort.column === "date" ? timeFormat.format(d) : `${dayLabel(d)} · ${timeFormat.format(d)}`;
+    return order.column === "date" ? timeFormat.format(d) : `${dayLabel(d)} · ${timeFormat.format(d)}`;
+  };
+
+  /** The phone's card: the time and length under a day heading, the day as well in search results. */
+  const phoneWhen = (m: Meeting, headed: boolean) => {
+    const d = new Date(m.started_at);
+    const length = meetingLength(m);
+    const label = dayLabel(d);
+    // "Today", not "Today · Thu, Dec 3", to leave room for the length.
+    const day = label.includes(" · ") ? label.slice(0, label.indexOf(" · ")) : label;
+    return [headed ? timeFormat.format(d) : `${day} · ${timeFormat.format(d)}`, length].filter(Boolean).join(" · ");
   };
 
   const status = (m: Meeting) => STATUS_CHIP[m.status];
 
-  const busy = (m: Meeting) => m.status === "recording" || m.status === "transcribing";
+  const busy = (m: Meeting) => !canDelete(m.status, jobs.get(m.id));
 
   /** A card shows this many Tags, then "+N" for the rest, so they stay on about one line. */
   const SHOWN_TAGS = 3;
@@ -459,6 +496,178 @@
   </div>
 {/snippet}
 
+<!--
+  The phone's card: the length beside the time, the status only when it isn't Complete, every Tag, and Rename and
+  Delete behind a button rather than on hover.
+-->
+{#snippet phoneCard(meeting: MeetingListing, headed: boolean, hits?: Hit[])}
+  {@const s = status(meeting)}
+  <div class="card">
+    <div class="row">
+      {#if renaming?.id === meeting.id}
+        <div class="open">
+          {@render cardIcon(meeting)}
+          <span class="text">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="rename"
+              aria-label="Meeting title"
+              autofocus
+              enterkeyhint="done"
+              bind:value={renaming.title}
+              onblur={saveRename}
+              onkeydown={(e) => {
+                if (e.key === "Enter") saveRename();
+                if (e.key === "Escape") renaming = null;
+              }}
+            />
+            <span class="when mono">{phoneWhen(meeting, headed)}</span>
+          </span>
+        </div>
+      {:else}
+        <button class="open" onclick={() => open(meeting)}>
+          {@render cardIcon(meeting)}
+          <span class="text">
+            <span class="name">{meeting.title}</span>
+            <span class="when mono">{phoneWhen(meeting, headed)}</span>
+          </span>
+          {#if meeting.status !== "complete"}<span class="chip {s.chip}">{s.label}</span>{/if}
+        </button>
+        <button
+          class="kebab"
+          aria-label="Rename or delete {meeting.title}"
+          aria-expanded={actionsFor === meeting.id}
+          onclick={() => (actionsFor = actionsFor === meeting.id ? null : meeting.id)}
+        >
+          <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="3.5" r="1.3" fill="currentColor" /><circle cx="8" cy="8" r="1.3" fill="currentColor" /><circle
+              cx="8"
+              cy="12.5"
+              r="1.3"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
+      {/if}
+    </div>
+    {#if actionsFor === meeting.id && renaming?.id !== meeting.id}
+      <div class="card-actions">
+        <button
+          onclick={() => {
+            actionsFor = null;
+            renaming = { id: meeting.id, title: meeting.title };
+          }}>Rename</button
+        >
+        <button
+          class="danger"
+          onclick={() => {
+            actionsFor = null;
+            removeFromList(meeting);
+          }}
+          disabled={busy(meeting)}>Delete…</button
+        >
+      </div>
+      {#if busy(meeting)}
+        <p class="busy-note">Can't be deleted while it is recording, transcribing, retrying or summarizing.</p>
+      {/if}
+    {/if}
+    {#if meeting.tags?.length}
+      <div class="tags" role="group" aria-label="Tags">
+        {#each meeting.tags as tag (tag)}
+          <button class="tag" onclick={() => filterBy(tag)}>{tag}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if hits?.length}
+      <ul class="hits" aria-label="Matches">
+        {#each hits as hit, k (k)}
+          <li>
+            <button class="hit" onclick={() => open(meeting, hit.place)}>
+              <span class="where">{placeLabel(hit.place)}</span>
+              <span class="excerpt"
+                >{#each hit.snippet as part, n (n)}{#if part.matched}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span
+              >
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/snippet}
+
+<!-- The phone's search box: Tag suggestions as on the desktop, and Ask beside it. -->
+{#snippet searchField()}
+  <div class="search">
+    <svg class="glass" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none" />
+      <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    </svg>
+    <input
+      type="search"
+      role="combobox"
+      aria-label="Search Meetings"
+      aria-autocomplete="list"
+      aria-expanded={suggestions.length > 0}
+      aria-controls="tag-suggestions"
+      aria-activedescendant={suggestion >= 0 && suggestions.length ? `tag-suggestion-${suggestion}` : undefined}
+      placeholder={phone ? "Keywords or tag:Name" : 'Search keywords, "exact phrases" or tag:Name'}
+      spellcheck="false"
+      enterkeyhint="search"
+      bind:this={searchBox}
+      bind:value={query}
+      oninput={() => {
+        suggesting = true;
+        suggestion = -1;
+      }}
+      onkeydown={onSearchKey}
+      onblur={() => (suggesting = false)}
+    />
+    {#if query}
+      <button class="clear" aria-label="Clear the search" title="Show every Meeting" onclick={clearSearch}>×</button>
+    {/if}
+    {#if suggestions.length}
+      <ul class="suggestions" id="tag-suggestions" role="listbox" aria-label="Tags">
+        {#each suggestions as tag, k (tag)}
+          <li
+            id="tag-suggestion-{k}"
+            role="option"
+            aria-selected={k === suggestion}
+            class:active={k === suggestion}
+            onmousedown={(e) => {
+              e.preventDefault();
+              pickTag(tag);
+            }}
+          >
+            <span class="tag">{tag}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    <button
+      class="ask-button"
+      onclick={() => onask?.(query.trim())}
+      disabled={!!askOff || !query.trim()}
+      title={askOff ?? "Ask this as a question, answered from the Meetings"}
+    >
+      Ask
+    </button>
+  </div>
+  {#if indexing.done < indexing.total}
+    <p class="indexing" role="status">Indexing {indexing.done} of {indexing.total} Meetings for Search…</p>
+  {:else if embedding.done < embedding.total}
+    <p class="indexing" role="status">Embedding {embedding.done} of {embedding.total} Meetings for Search by meaning…</p>
+  {:else if embedding.problem}
+    <p class="indexing" role="status">Search by meaning stopped: {embedding.problem}</p>
+  {/if}
+  {#if results?.meaning === "off"}
+    <p class="indexing" role="status">
+      Search by meaning is off: set an API key and an Embedding model in Settings. Keywords and Tags still work.
+    </p>
+  {:else if results?.meaning === "unavailable"}
+    <p class="indexing" role="status">Search by meaning is unavailable right now, so these results match keywords only.</p>
+  {/if}
+{/snippet}
+
 {#if selected}
   <MeetingDetail
     meeting={selected}
@@ -472,6 +681,66 @@
     ontag={filterBy}
     onscreenshots={refresh}
   />
+{:else if phone}
+  <section class="home phone">
+    <div class="page">
+      {#if mode === "search"}
+        <SearchSwitch current="search" {onswitch} />
+        {#if meetings.length > 0}{@render searchField()}{/if}
+      {:else}
+        {#if live.recording}
+          <button class="now-recording" onclick={() => onlive?.()}>
+            <span class="chip rec">Recording</span><span class="now-title">{live.meeting?.title ?? ""}</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        {/if}
+        <h1>Meetings</h1>
+      {/if}
+
+      {#if error}<p class="callout problem" role="alert">{error}</p>{/if}
+      {#if meetings.length === 0}
+        <p class="empty">No Meetings recorded yet.</p>
+      {:else if mode === "search" && ranked}
+        {#if ranked.length === 0}
+          <p class="empty">No Meetings match “{resultsFor}”.</p>
+        {:else}
+          <section class="group" aria-label="Search results">
+            {#each ranked as result (result.meeting.id)}
+              {@render phoneCard(result.meeting, false, result.hits)}
+            {/each}
+          </section>
+        {/if}
+      {:else if mode === "search" && !results}
+        <!-- Tags are slow to type on a phone, so they are offered before anything is typed. -->
+        <section class="tag-cloud" aria-labelledby="tags-heading">
+          <h3 id="tags-heading">Tags</h3>
+          {#if vocabulary.length}
+            <div class="tags-all">
+              {#each vocabulary as tag (tag)}
+                <button class="tag" onclick={() => filterBy(tag)}>{tag}</button>
+              {/each}
+            </div>
+          {:else}
+            <p class="hint">No Meeting has Tags yet. They are added after each Summary.</p>
+          {/if}
+          <p class="hint">Search finds keywords, “exact phrases” and what you mean, in Titles, Summaries, Notes and Transcripts.</p>
+        </section>
+      {:else if filtered.length === 0}
+        <p class="empty">No Meetings are tagged {activeTags.join(" and ")}.</p>
+      {:else}
+        {#each groups as group (group.key)}
+          <section class="group" aria-label={group.label ?? "Meetings"}>
+            {#if group.label}<h3>{group.label}</h3>{/if}
+            {#each group.meetings as meeting (meeting.id)}
+              {@render phoneCard(meeting, true)}
+            {/each}
+          </section>
+        {/each}
+      {/if}
+    </div>
+  </section>
 {:else}
   <section class="home">
     <div class="page">
@@ -532,74 +801,7 @@
       </div>
 
       {#if meetings.length > 0}
-        <div class="search">
-          <svg class="glass" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" fill="none" />
-            <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-          </svg>
-          <input
-            type="search"
-            role="combobox"
-            aria-label="Search Meetings"
-            aria-autocomplete="list"
-            aria-expanded={suggestions.length > 0}
-            aria-controls="tag-suggestions"
-            aria-activedescendant={suggestion >= 0 && suggestions.length ? `tag-suggestion-${suggestion}` : undefined}
-            placeholder={'Search keywords, "exact phrases" or tag:Name'}
-            spellcheck="false"
-            bind:this={searchBox}
-            bind:value={query}
-            oninput={() => {
-              suggesting = true;
-              suggestion = -1;
-            }}
-            onkeydown={onSearchKey}
-            onblur={() => (suggesting = false)}
-          />
-          {#if query}
-            <button class="clear" aria-label="Clear the search" title="Show every Meeting" onclick={clearSearch}>×</button>
-          {/if}
-          {#if suggestions.length}
-            <ul class="suggestions" id="tag-suggestions" role="listbox" aria-label="Tags">
-              {#each suggestions as tag, k (tag)}
-                <li
-                  id="tag-suggestion-{k}"
-                  role="option"
-                  aria-selected={k === suggestion}
-                  class:active={k === suggestion}
-                  onmousedown={(e) => {
-                    e.preventDefault();
-                    pickTag(tag);
-                  }}
-                >
-                  <span class="tag">{tag}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-          <button
-            class="ask-button"
-            onclick={() => onask?.(query.trim())}
-            disabled={!!askOff || !query.trim()}
-            title={askOff ?? "Ask this as a question, answered from the Meetings"}
-          >
-            Ask
-          </button>
-        </div>
-        {#if indexing.done < indexing.total}
-          <p class="indexing" role="status">Indexing {indexing.done} of {indexing.total} Meetings for Search…</p>
-        {:else if embedding.done < embedding.total}
-          <p class="indexing" role="status">Embedding {embedding.done} of {embedding.total} Meetings for Search by meaning…</p>
-        {:else if embedding.problem}
-          <p class="indexing" role="status">Search by meaning stopped: {embedding.problem}</p>
-        {/if}
-        {#if results?.meaning === "off"}
-          <p class="indexing" role="status">
-            Search by meaning is off: set an API key and an Embedding model in Settings. Keywords and Tags still work.
-          </p>
-        {:else if results?.meaning === "unavailable"}
-          <p class="indexing" role="status">Search by meaning is unavailable right now, so these results match keywords only.</p>
-        {/if}
+        {@render searchField()}
       {/if}
 
       {#if error}<p class="callout problem" role="alert">{error}</p>{/if}
@@ -1051,5 +1253,150 @@
       --indent: 1rem;
       padding-left: 0.43rem;
     }
+  }
+  /* The phone (layout.svelte.ts): its Meetings tab and Search tab. Controls are at least 44 px for a finger. */
+  .home.phone {
+    padding: 1.14rem 1rem 1.71rem;
+  }
+  .phone .page {
+    gap: 1rem;
+  }
+  .phone h1 {
+    margin-top: 0.29rem;
+    font-size: 1.86rem;
+  }
+  .phone h3 {
+    margin-top: 0.57rem;
+  }
+  .phone .group {
+    gap: 0.57rem;
+  }
+  .phone .search {
+    margin-top: 0;
+    --ask-width: 4.57rem;
+  }
+  .phone .search input,
+  .phone .ask-button {
+    height: 3.14rem;
+  }
+  .phone .search .clear {
+    width: 2.29rem;
+    height: 2.29rem;
+    font-size: 1.29rem;
+    right: calc(0.43rem + var(--ask-width) + 0.57rem);
+  }
+  .phone .indexing {
+    margin: -0.57rem 0 0 0.29rem;
+  }
+  .phone .suggestions {
+    right: calc(var(--ask-width) + 0.57rem);
+  }
+  .phone .suggestions li {
+    padding: 0.71rem 0.57rem;
+  }
+  .phone .open {
+    gap: 0.86rem;
+    padding: 0.86rem 0 0.86rem 1rem;
+    min-height: 4.29rem;
+  }
+  .phone .icon,
+  .phone .thumb {
+    width: 2.57rem;
+    height: 2.57rem;
+    border-radius: 8px;
+  }
+  .phone .name {
+    font-size: 1.07rem;
+  }
+  .phone .rename {
+    width: 100%;
+    margin-right: 1rem;
+  }
+  .kebab {
+    flex: none;
+    align-self: stretch;
+    width: 3.14rem;
+    padding: 0;
+    border: none;
+    border-radius: 0 12px 12px 0;
+    background: none;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .kebab:hover:not(:disabled) {
+    background: none;
+  }
+  .kebab[aria-expanded="true"] {
+    color: var(--fg);
+  }
+  .card-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.57rem;
+    padding: 0 1rem 0.86rem;
+  }
+  .card-actions button {
+    height: 2.86rem;
+    padding: 0;
+  }
+  .busy-note {
+    margin: -0.29rem 1rem 0.86rem;
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+  .phone .tags {
+    --indent: calc(1rem + 2.57rem + 0.86rem);
+    margin-top: -0.43rem;
+    padding: 0 1rem 0.86rem var(--indent);
+  }
+  .phone .tag {
+    height: 1.86rem;
+    font-size: 0.86rem;
+  }
+  .phone .hits {
+    padding: 0 0.43rem 0.57rem;
+  }
+  .phone .hit {
+    padding: 0.57rem;
+  }
+  .now-recording {
+    display: flex;
+    align-items: center;
+    gap: 0.71rem;
+    min-height: 3.43rem;
+    padding: 0 1rem;
+    border-radius: 12px;
+    text-align: left;
+  }
+  .now-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-cloud {
+    display: flex;
+    flex-direction: column;
+    gap: 0.57rem;
+  }
+  .tags-all {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.57rem;
+  }
+  .tags-all .tag {
+    height: 2.57rem;
+    padding: 0 0.86rem;
+    border-radius: 8px;
+    font-size: 0.93rem;
+  }
+  .hint {
+    margin: 0.29rem 0 0;
+    color: var(--muted);
+    font-size: 0.93rem;
+    line-height: 1.5;
   }
 </style>
