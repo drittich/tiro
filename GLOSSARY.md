@@ -22,6 +22,10 @@ _Avoid_: Ambient, in-person track, table mic
 A short slice of one Track's audio, bounded by pauses, that is sent for transcription as a unit.
 _Avoid_: Segment, clip, block
 
+**Kept recording**:
+A Chunk's audio kept in its Meeting's `recordings/` folder after it is transcribed, instead of being deleted, while the **Keep recordings** setting is on. Only the phone offers the setting so far.
+_Avoid_: Saved audio, archive, backup
+
 **Cloud transcription**:
 Transcribing Chunks through OpenRouter with a zero-data-retention speech-to-text model. The default.
 _Avoid_: Online mode, remote transcription
