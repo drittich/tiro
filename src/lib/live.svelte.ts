@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { api, EVENTS, type JobEvent, type Meeting, type PipelineEvent, type ScreenshotsEvent, type Segment } from "./api";
+import { answerTile } from "./tile";
 
 /** Tiro runs on the phone (Android), which records in-person Meetings as one Room Track. */
 export const onPhone = /Android/i.test(navigator.userAgent);
@@ -38,9 +39,24 @@ class LiveState {
         if (this.recording) this.level = e.payload;
       });
       this.permissionReason = await api.recordingPermissionReason().catch(() => null);
+      await listen(EVENTS.tileStart, () => this.answerTile());
     }
     const current = await api.activeMeeting();
     if (current) await this.show(current, true);
+    // A tile tap that opened Tiro was waiting for the Live view to be ready.
+    if (onPhone) await this.answerTile();
+  }
+
+  /** Starts the Meeting a Quick Settings tile tap asked for, as Start does. */
+  private async answerTile() {
+    await answerTile({
+      take: () => api.takeTileStart().catch(() => false),
+      start: async () => {
+        await this.start();
+        return this.error;
+      },
+      started: () => api.tileStarted().catch(() => {}),
+    });
   }
 
   async start() {

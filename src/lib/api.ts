@@ -353,6 +353,10 @@ export const api = {
   startRecording: () => invoke<Meeting>("start_recording"),
   /** Why Start is about to ask for permissions, until the microphone is allowed; always null on the desktop. */
   recordingPermissionReason: () => invoke<string | null>("recording_permission_reason"),
+  /** Whether a Quick Settings tile tap is waiting to start a Meeting (phone only); asking takes it. */
+  takeTileStart: () => invoke<boolean>("take_tile_start"),
+  /** The Meeting the tile asked for records: Tiro goes back to the background if the tap opened it. */
+  tileStarted: () => invoke<void>("tile_started"),
   stopRecording: () => invoke<void>("stop_recording"),
   activeMeeting: () => invoke<Meeting | null>("active_meeting"),
   listMeetings: () => invoke<MeetingListing[]>("list_meetings"),
@@ -464,6 +468,8 @@ export const EVENTS = {
   localModels: "local-models",
   /** Payload: the microphone's level in dBFS, a few times a second while the phone records. */
   inputLevel: "input-level",
+  /** The Quick Settings tile was tapped to start a Meeting; take it with `api.takeTileStart`. */
+  tileStart: "tile-start",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */
