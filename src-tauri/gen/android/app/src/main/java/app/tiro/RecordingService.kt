@@ -38,7 +38,11 @@ class RecordingService : Service() {
     private const val TAG = "Tiro"
     private const val ACTION_START = "app.tiro.action.START_RECORDING"
     private const val ACTION_STOP = "app.tiro.action.STOP_RECORDING"
-    private const val CHANNEL = "recording"
+    /** IMPORTANCE_DEFAULT, so the lock screen shows the notification and its Stop. A channel keeps the importance
+     * it was created with, so a new importance needs a new ID. */
+    private const val CHANNEL = "recording-lock-screen"
+    /** The first channel, IMPORTANCE_LOW: the lock screen hid it. */
+    private const val OLD_CHANNEL = "recording"
     private const val NOTIFICATION = 1
     /** Linux's F_SETPIPE_SZ, which `OsConstants` doesn't name. */
     private const val F_SETPIPE_SZ = 1031
@@ -189,9 +193,19 @@ class RecordingService : Service() {
     stopSelf()
   }
 
+  /** Shown on the lock screen, with no sound or vibration. */
   private fun createChannel() {
-    getSystemService(NotificationManager::class.java)
-      .createNotificationChannel(NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW))
+    val manager = getSystemService(NotificationManager::class.java)
+    manager.deleteNotificationChannel(OLD_CHANNEL)
+    manager.createNotificationChannel(
+      NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        setSound(null, null)
+        enableVibration(false)
+        enableLights(false)
+        setShowBadge(false)
+        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      }
+    )
   }
 
   private fun notification(startedAt: Long): Notification {
@@ -211,9 +225,11 @@ class RecordingService : Service() {
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(Notification.CATEGORY_SERVICE)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setContentIntent(open)
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-      .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+      // Stop works from the lock screen without unlocking.
+      .addAction(Notification.Action.Builder(null, "Stop", stop).setAuthenticationRequired(false).build())
       .build()
   }
 }
