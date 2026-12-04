@@ -1,6 +1,7 @@
 //! What the phone says about a recording besides its Transcript: that it is paused while the OS silences the
 //! microphone (an incoming phone call takes it, for example), and that free storage is running low. The shell reads
-//! the microphone's state and the free space every few seconds; this decides when the Live view hears about it.
+//! the free space every few seconds and hears from the recording service when the microphone is silenced; this
+//! decides when the Live view hears about it.
 
 use serde::Serialize;
 
@@ -27,9 +28,13 @@ pub struct CaptureWatch {
 }
 
 impl CaptureWatch {
-    /// Takes one reading: whether the microphone is silenced, and the bytes free where the Meeting is saved. Returns
-    /// the new status when it changed.
-    pub fn observe(&mut self, silenced: bool, free_bytes: u64) -> Option<CaptureStatus> {
+    /// The OS silenced the microphone, or gave it back. Returns the new status when it changed.
+    pub fn silenced(&mut self, silenced: bool) -> Option<CaptureStatus> {
+        self.update(CaptureStatus { paused: silenced, ..self.status.clone() })
+    }
+
+    /// A reading of the bytes free where the Meeting is saved. Returns the new status when it changed.
+    pub fn free_bytes(&mut self, free_bytes: u64) -> Option<CaptureStatus> {
         let low_storage = match &self.status.low_storage {
             Some(warning) if free_bytes < STORAGE_OK_BYTES => Some(warning.clone()),
             _ if free_bytes < LOW_STORAGE_BYTES => Some(format!(
@@ -38,7 +43,10 @@ impl CaptureWatch {
             )),
             _ => None,
         };
-        let status = CaptureStatus { paused: silenced, low_storage };
+        self.update(CaptureStatus { low_storage, ..self.status.clone() })
+    }
+
+    fn update(&mut self, status: CaptureStatus) -> Option<CaptureStatus> {
         (status != self.status).then(|| {
             self.status = status.clone();
             status

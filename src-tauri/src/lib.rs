@@ -214,6 +214,8 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::battery_exempt,
         #[cfg(target_os = "android")]
         commands::request_battery_exemption,
+        commands::take_tile_start,
+        commands::tile_started,
         commands::stop_recording,
         commands::active_meeting,
         commands::list_meetings,

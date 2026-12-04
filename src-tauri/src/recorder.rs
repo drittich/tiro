@@ -301,7 +301,7 @@ fn watch_capture(app: AppHandle, meeting_id: String) {
                 return;
             }
             let Some((silenced, free_bytes)) = android::capture_reading(&app) else { continue };
-            if let Some(status) = watch.observe(silenced, free_bytes) {
+            for status in [watch.silenced(silenced), watch.free_bytes(free_bytes)].into_iter().flatten() {
                 tracing::info!("recording: {status:?}");
                 let _ = app.emit(CAPTURE_STATUS_EVENT, status);
             }

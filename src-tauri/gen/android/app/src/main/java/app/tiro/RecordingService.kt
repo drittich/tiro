@@ -61,6 +61,11 @@ class RecordingService : Service() {
     /** The pipe's write end, from [start] until the service picks it up. */
     private var pending: ParcelFileDescriptor? = null
     @Volatile private var recording = false
+    /** From [start] until the recording has ended; the Quick Settings tile shows it. */
+    val isRecording get() = recording
+    /** The service is in the foreground, so recording carries on with Tiro in the background. */
+    @Volatile var inForeground = false
+      private set
     @Volatile private var stopRequested = false
     /** The OS gives Tiro silence instead of the room, for example during a phone call. */
     @Volatile var silenced = false
@@ -129,6 +134,7 @@ class RecordingService : Service() {
       createChannel()
       startedAt = System.currentTimeMillis()
       startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+      inForeground = true
     } catch (e: Exception) {
       // Without the microphone permission, or started from the background.
       Log.w(TAG, "could not start the recording service: $e")
@@ -136,6 +142,7 @@ class RecordingService : Service() {
       out.close()
       recording = false
       stopSelf()
+      RecordingTile.refresh(this)
       return START_NOT_STICKY
     }
     wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tiro:recording").apply {
@@ -231,8 +238,10 @@ class RecordingService : Service() {
     wakeLock = null
     worker = null
     recording = false
+    inForeground = false
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
+    RecordingTile.refresh(this)
   }
 
   /** Shown on the lock screen, with no sound or vibration. */

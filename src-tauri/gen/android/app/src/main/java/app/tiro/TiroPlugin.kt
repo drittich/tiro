@@ -6,9 +6,15 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.WebView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -48,7 +54,8 @@ class MarkdownFile {
  * The phone's half of the platform (src-tauri/src/android.rs): the app's internal files folder, the OpenRouter key,
  * and recording. The key is encrypted with AES-GCM under a key that never leaves the Android Keystore; only the
  * ciphertext is saved, in private SharedPreferences. The plain key goes to Rust in memory only. Recording runs in
- * [RecordingService]. Exports arrive already rendered by the core, to share or save as they are.
+ * [RecordingService], and the Quick Settings tile ([RecordingTile]) asks the UI to start a Meeting through here.
+ * Exports arrive already rendered by the core, to share or save as they are.
  */
 @TauriPlugin(
   permissions = [
@@ -178,6 +185,82 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(
       JSObject().put("silenced", RecordingService.silenced).put("freeBytes", RecordingService.freeBytes(activity))
     )
+  }
+
+  // A Quick Settings tile tap (RecordingTile) that opened Tiro to start a Meeting. It is offered to Rust only once
+  // Tiro is resumed, since Android lets only a visible app start the microphone service.
+  @Volatile private var tileStart = false
+  /** Tiro was off screen when the tile was tapped, so it steps back once the Meeting records. */
+  @Volatile private var tileOpenedTiro = false
+  @Volatile private var resumed = false
+  @Volatile private var stopped = true
+
+  override fun load(webView: WebView) {
+    val state = (activity as? LifecycleOwner)?.lifecycle?.currentState
+    resumed = state?.isAtLeast(Lifecycle.State.RESUMED) == true
+    stopped = state?.isAtLeast(Lifecycle.State.STARTED) != true
+    noteTileStart(activity.intent, hidden = true)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    noteTileStart(intent, hidden = stopped)
+  }
+
+  override fun onResume() {
+    resumed = true
+    stopped = false
+    offerTileStart()
+  }
+
+  override fun onPause() {
+    resumed = false
+  }
+
+  override fun onStop() {
+    stopped = true
+  }
+
+  private fun noteTileStart(intent: Intent?, hidden: Boolean) {
+    if (intent?.action != RecordingTile.ACTION_START) return
+    // So the activity, if recreated, doesn't start a second Meeting.
+    intent.action = Intent.ACTION_MAIN
+    tileStart = true
+    tileOpenedTiro = hidden
+    offerTileStart()
+  }
+
+  private fun offerTileStart() {
+    if (tileStart && resumed) trigger("tileStart", JSObject())
+  }
+
+  /** Whether a tile tap is waiting to start a Meeting; taking it clears it, so each tap starts at most once. */
+  @Command
+  fun takeTileStart(invoke: Invoke) {
+    val requested = tileStart && resumed
+    if (requested) tileStart = false
+    invoke.resolve(JSObject().put("requested", requested))
+  }
+
+  /**
+   * The Meeting the tile asked for records. If the tap opened Tiro, Tiro goes back to the background, once the
+   * recording service is in the foreground so it keeps the microphone.
+   */
+  @Command
+  fun tileStarted(invoke: Invoke) {
+    if (tileOpenedTiro) {
+      tileOpenedTiro = false
+      val main = Handler(Looper.getMainLooper())
+      val deadline = SystemClock.uptimeMillis() + 5_000
+      lateinit var whenRecording: Runnable
+      whenRecording = Runnable {
+        when {
+          RecordingService.inForeground -> activity.moveTaskToBack(true)
+          RecordingService.isRecording && SystemClock.uptimeMillis() < deadline -> main.postDelayed(whenRecording, 100)
+        }
+      }
+      main.post(whenRecording)
+    }
+    invoke.resolve()
   }
 
   /** Why the last recording ended on its own, if it failed. */

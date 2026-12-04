@@ -86,6 +86,23 @@ pub async fn request_battery_exemption(app: AppHandle) -> Result<bool, String> {
     crate::android::request_battery_exemption(&app).await
 }
 
+/// Whether a Quick Settings tile tap is waiting to start a Meeting; asking takes it, and shows the Live view.
+/// Always `false` on the desktop, which has no tile.
+#[tauri::command]
+pub fn take_tile_start(#[allow(unused_variables)] app: AppHandle) -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android::take_tile_start(&app);
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
+/// The Meeting the tile asked for records: Tiro goes back to the background if the tap opened it.
+#[tauri::command]
+pub fn tile_started(#[allow(unused_variables)] app: AppHandle) {
+    #[cfg(target_os = "android")]
+    crate::android::tile_started(&app);
+}
+
 #[tauri::command]
 pub fn stop_recording(app: AppHandle, state: State<'_, AppState>) {
     recorder::stop(&app, &state);

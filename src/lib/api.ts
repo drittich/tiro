@@ -369,6 +369,10 @@ export const api = {
   batteryExempt: () => invoke<boolean>("battery_exempt"),
   /** Phone only: asks Android to exempt Tiro from battery optimisation; whether it now is. */
   requestBatteryExemption: () => invoke<boolean>("request_battery_exemption"),
+  /** Whether a Quick Settings tile tap is waiting to start a Meeting (phone only); asking takes it. */
+  takeTileStart: () => invoke<boolean>("take_tile_start"),
+  /** The Meeting the tile asked for records: Tiro goes back to the background if the tap opened it. */
+  tileStarted: () => invoke<void>("tile_started"),
   stopRecording: () => invoke<void>("stop_recording"),
   activeMeeting: () => invoke<Meeting | null>("active_meeting"),
   listMeetings: () => invoke<MeetingListing[]>("list_meetings"),
@@ -482,6 +486,8 @@ export const EVENTS = {
   inputLevel: "input-level",
   /** Payload: `CaptureStatus`, when the phone's recording pauses or resumes, or free storage runs low or recovers. */
   captureStatus: "capture-status",
+  /** The Quick Settings tile was tapped to start a Meeting; take it with `api.takeTileStart`. */
+  tileStart: "tile-start",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */
