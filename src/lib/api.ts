@@ -303,6 +303,22 @@ export interface SettingsView {
   checkForUpdates: boolean;
   /** The last release the user was notified about. */
   announcedVersion: string | null;
+  /** Which settings apply on this platform; Settings leaves out the rest. */
+  applicable: Applicable;
+}
+
+/** Matches `Applicable` in src-tauri/src/settings.rs. All true on the desktop, all false on the phone. */
+export interface Applicable {
+  /** The microphone for the You Track, login autostart and Meeting screenshots. */
+  desktopRecording: boolean;
+  /** Local transcription and its models; the phone is cloud-only. */
+  localTranscription: boolean;
+  /** Checking GitHub for a newer RPM. */
+  updates: boolean;
+  /** Fonts and the theme; the phone follows the system theme. */
+  appearance: boolean;
+  /** A Remove button for the API key; the desktop's key file is deleted by hand. */
+  removeKey: boolean;
 }
 
 /** Matches `UpdateStatus` in src-tauri/src/updates.rs. */
@@ -356,6 +372,7 @@ export const api = {
     embeddingModel: string,
     askModel: string,
   ) => invoke<SettingsView>("save_summary_settings", { summaryModel, summaryPrompt, displayName, embeddingModel, askModel }),
+  removeApiKey: () => invoke<SettingsView>("remove_api_key"),
   setAutostart: (enabled: boolean) => invoke<SettingsView>("set_autostart", { enabled }),
   setMeetingScreenshots: (enabled: boolean) => invoke<SettingsView>("set_meeting_screenshots", { enabled }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),

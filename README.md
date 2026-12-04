@@ -165,6 +165,36 @@ TIRO_TEST_MODEL=~/.local/share/tiro/models/ggml-large-v3-turbo-q8_0.bin \
   cargo test --release -p tiro-core --features vulkan --test local_transcriber -- --ignored
 ```
 
+### Building the Android app
+
+The phone app (a Nothing Phone (3), Android 15 or later, `arm64-v8a`) is the same Tauri app, built from `src-tauri/gen/android`. It is cloud-only and still in progress: it opens, keeps its settings and the OpenRouter key, and lists Meetings, but can't record yet. Besides the NDK and Rust target above, you need the Android SDK with platform 37 and build-tools (under `ANDROID_HOME`, by default `~/Android/Sdk`) and JDK 21 (`JAVA_HOME`, or `~/.local/opt/jdk-21`).
+
+An APK is signed with your own key, which stays outside the repo. Create it once, and back it and its password up: a later APK signed with another key can't install over the first one, and uninstalling Tiro deletes its Meetings.
+
+```sh
+mkdir -p ~/.config/tiro-release && chmod 700 ~/.config/tiro-release
+keytool -genkeypair -keystore ~/.config/tiro-release/tiro-release.jks -alias tiro \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Tiro"
+```
+
+Then tell the build where it is, in `~/.config/tiro-release/android-signing.properties` (`chmod 600` it):
+
+```properties
+storeFile=~/.config/tiro-release/tiro-release.jks
+storePassword=…
+keyAlias=tiro
+```
+
+(`keyPassword` too, if the key's password differs from the keystore's.) Or set `TIRO_ANDROID_KEYSTORE`, `TIRO_ANDROID_KEYSTORE_PASSWORD`, `TIRO_ANDROID_KEY_ALIAS` and `TIRO_ANDROID_KEY_PASSWORD` instead.
+
+`scripts/build-rpm.sh --apk` raises the version and builds the RPM and the APK together. `scripts/build-apk.sh` builds just the APK at the current version. Either way the APK is `target/android/Tiro-<version>-arm64.apk`, with the workspace version as its version name and a version code derived from it (major × 1000000 + minor × 1000 + patch), so each newer APK installs over the last and keeps its Meetings and settings:
+
+```sh
+adb install -r target/android/Tiro-0.8.4-arm64.apk
+```
+
+On the phone the Meetings live in the app's internal storage, and the key is encrypted with a key held in the Android Keystore.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

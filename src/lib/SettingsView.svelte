@@ -56,6 +56,9 @@
   let updates = $state<UpdateStatus | null>(null);
   let updatesProblem = $state<string | null>(null);
   let copied = $state(false);
+  let keyProblem = $state<string | null>(null);
+  /** Which settings apply on this platform: everything on the desktop, less on the phone. Unknown until loaded. */
+  const applies = $derived(view?.applicable ?? null);
 
   // Everything the Save button writes, so the save bar can tell when something has changed.
   const snapshot = () =>
@@ -69,6 +72,16 @@
   $effect(() => {
     api.getSettings().then((v) => {
       view = v;
+      // Only what applies here is asked about, so the phone isn't asked for desktop-only things it can't answer.
+      if (v.applicable.desktopRecording) api.listMicrophones().then((m) => (microphones = m)).catch(() => (microphones = []));
+      if (v.applicable.localTranscription) watchLocal();
+      if (v.applicable.updates) watchUpdates();
+      if (v.applicable.appearance) {
+        api
+          .listFonts()
+          .catch(() => [])
+          .then((installed) => (fonts = [...new Set([...BUNDLED_FONTS, ...installed])].sort((a, b) => a.localeCompare(b))));
+      }
       transcription = v.transcription;
       sttModel = v.sttModel;
       localModel = v.localModel;
@@ -84,12 +97,15 @@
       ({ textFont, textSize, notesFont, notesSize, theme } = v);
       saved = snapshot();
     });
-    api
-      .listFonts()
-      .catch(() => [])
-      .then((installed) => (fonts = [...new Set([...BUNDLED_FONTS, ...installed])].sort((a, b) => a.localeCompare(b))));
-    api.listMicrophones().then((m) => (microphones = m)).catch(() => (microphones = []));
+    return () => unwatch.forEach((stop) => stop());
   });
+
+  /** Stops the listeners started once the settings are loaded. */
+  const unwatch: (() => void)[] = [];
+  const watch = (event: string, handler: () => void) => {
+    const unlisten = listen(event, handler);
+    unwatch.push(() => void unlisten.then((f) => f()));
+  };
 
   const loadSpend = () => api.spendSummary().then((s) => (spend = s));
 
@@ -107,15 +123,14 @@
       .catch((e) => (localProblem = String(e)));
 
   // Lists the GPUs when Settings opens, and follows downloads as they run.
-  $effect(() => {
+  function watchLocal() {
     loadLocal();
-    const unlisten = listen(EVENTS.localModels, loadLocal);
-    return () => void unlisten.then((f) => f());
-  });
+    watch(EVENTS.localModels, loadLocal);
+  }
 
   // Free GPU memory changes as other apps run: look again whenever Local is chosen.
   $effect(() => {
-    if (transcription === "local") loadLocal();
+    if (transcription === "local" && applies?.localTranscription) loadLocal();
   });
 
   const selectedLocal = $derived(local?.models.find((m) => m.id === localModel) ?? null);
@@ -142,11 +157,10 @@
 
   const loadUpdates = () => api.updateStatus().then((u) => (updates = u));
 
-  $effect(() => {
+  function watchUpdates() {
     loadUpdates();
-    const unlisten = listen(EVENTS.update, loadUpdates);
-    return () => void unlisten.then((f) => f());
-  });
+    watch(EVENTS.update, loadUpdates);
+  }
 
   /** Saved at once, apart from the Save button. */
   async function toggleUpdates(event: Event) {
@@ -205,19 +219,47 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    if (!view) return;
+    const { applicable } = view;
     message = null;
     try {
       await api.saveSettings(transcription, sttModel, localModel, mic || null, apiKey || null);
-      await api.saveSummarySettings(summaryModel, summaryPrompt, displayName, embeddingModel, askModel);
-      await api.setAutostart(autostart);
-      view = await api.saveAppearance({ textFont, textSize, notesFont, notesSize, theme });
-      ({ textFont, notesFont } = view);
-      applyAppearance(view);
+      view = await api.saveSummarySettings(summaryModel, summaryPrompt, displayName, embeddingModel, askModel);
+      if (applicable.desktopRecording) await api.setAutostart(autostart);
+      if (applicable.appearance) {
+        view = await api.saveAppearance({ textFont, textSize, notesFont, notesSize, theme });
+        ({ textFont, notesFont } = view);
+        applyAppearance(view);
+      }
       apiKey = "";
+      keyProblem = null;
       saved = snapshot();
-      message = { ok: true, text: "Saved. Fonts and the theme apply now; other changes apply to the next recording and the next Summary." };
+      message = {
+        ok: true,
+        text: applicable.appearance
+          ? "Saved. Fonts and the theme apply now; other changes apply to the next recording and the next Summary."
+          : "Saved. Changes apply to the next recording and the next Summary.",
+      };
     } catch (e) {
       message = { ok: false, text: String(e) };
+    }
+  }
+
+  /** Forgets the key at once, apart from the Save button. */
+  async function removeKey() {
+    keyProblem = null;
+    const accepted = await ask("Summaries, Search by meaning, Ask and Cloud transcription stop working until you set a new key.", {
+      title: "Remove the OpenRouter API key?",
+      kind: "warning",
+      okLabel: "Remove",
+      cancelLabel: "Keep",
+    });
+    if (!accepted) return;
+    try {
+      view = await api.removeApiKey();
+      apiKey = "";
+    } catch (e) {
+      keyProblem = String(e);
     }
   }
 </script>
@@ -227,6 +269,7 @@
     <div class="page">
       <h1>Settings</h1>
 
+      {#if applies?.desktopRecording}
       <section class="card" aria-labelledby="s-recording">
         <header>
           <h2 id="s-recording">Recording</h2>
@@ -267,12 +310,18 @@
           </div>
         </div>
       </section>
+      {/if}
 
       <section class="card" aria-labelledby="s-transcription">
         <header>
           <h2 id="s-transcription">Transcription</h2>
-          <p>Where each Chunk of a Meeting's audio is turned into text. "Retry failed Chunks" uses this choice too.</p>
+          {#if applies?.localTranscription}
+            <p>Where each Chunk of a Meeting's audio is turned into text. "Retry failed Chunks" uses this choice too.</p>
+          {:else}
+            <p>Each Chunk of a Meeting's audio is sent to OpenRouter, with zero-data-retention providers only.</p>
+          {/if}
         </header>
+        {#if applies?.localTranscription}
         <div class="modes" role="radiogroup" aria-label="Transcribe">
           <label class="mode">
             <input type="radio" name="transcription" value="cloud" bind:group={transcription} />
@@ -289,8 +338,9 @@
             </span>
           </label>
         </div>
+        {/if}
 
-        {#if transcription === "cloud"}
+        {#if transcription === "cloud" || !applies?.localTranscription}
           <div class="field">
             <label for="model">Speech-to-text model</label>
             <input id="model" class="mono" list="models" bind:value={sttModel} autocomplete="off" spellcheck="false" />
@@ -372,6 +422,7 @@
         {/if}
       </section>
 
+      {#if applies?.updates}
       <section class="card" aria-labelledby="s-updates">
         <header>
           <h2 id="s-updates">Updates</h2>
@@ -409,6 +460,7 @@
           {/if}
         {/if}
       </section>
+      {/if}
 
       <section class="card" aria-labelledby="s-openrouter">
         <header>
@@ -423,7 +475,15 @@
           <input id="key" type="password" bind:value={apiKey} placeholder={view?.keyProblem ? "sk-or-…" : "•••••••• (set — type to replace)"} autocomplete="off" />
           {#if view}
             {#if view.keyProblem}<p class="problem">{view.keyProblem}</p>{/if}
-            <p class="hint">Stored only in <code>{view.keyPath}</code> with mode 0600.</p>
+            {#if view.applicable.removeKey}
+              <p class="hint">Stored only in {view.keyPath}. It is never shown again: type a new one to replace it.</p>
+              {#if !view.keyProblem}
+                <button type="button" class="link remove" onclick={removeKey}>Remove key</button>
+              {/if}
+              {#if keyProblem}<p class="problem">{keyProblem}</p>{/if}
+            {:else}
+              <p class="hint">Stored only in <code>{view.keyPath}</code> with mode 0600.</p>
+            {/if}
           {/if}
         </div>
 
@@ -501,6 +561,7 @@
         </details>
       </section>
 
+      {#if applies?.appearance}
       <section class="card" aria-labelledby="s-appearance">
         <header>
           <h2 id="s-appearance">Appearance</h2>
@@ -538,6 +599,7 @@
           {#each fonts as font}<option value={font}></option>{/each}
         </datalist>
       </section>
+      {/if}
     </div>
   </div>
 
@@ -826,6 +888,10 @@
   }
   details .hint {
     margin-top: 0.43rem;
+  }
+  .remove {
+    align-self: flex-start;
+    font-size: 0.93rem;
   }
   details .link {
     display: block;

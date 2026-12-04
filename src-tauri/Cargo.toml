@@ -5,6 +5,11 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+# The shell is a library so the Android app can load it (cdylib); the desktop binary, main.rs, links it (rlib).
+[lib]
+name = "tiro_lib"
+crate-type = ["cdylib", "rlib"]
+
 [features]
 # Local transcription on Vulkan GPUs; the RPM is built with it (scripts/build-rpm.sh). Without it, local
 # transcription runs on the CPU only.

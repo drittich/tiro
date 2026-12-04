@@ -78,6 +78,32 @@ pub enum Theme {
     Dark,
 }
 
+/// Which settings apply where Tiro runs. Settings leaves out the rest rather than greying them out, and the rest
+/// don't take effect (spec story 61).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Applicable {
+    /// The microphone for the You Track, login autostart and Meeting screenshots.
+    pub desktop_recording: bool,
+    /// Local transcription and its models; the phone is cloud-only.
+    pub local_transcription: bool,
+    /// Checking GitHub for a newer RPM.
+    pub updates: bool,
+    /// Fonts and the theme; the phone follows the system theme.
+    pub appearance: bool,
+    /// A Remove button for the API key. The desktop's key file is deleted by hand, as before.
+    pub remove_key: bool,
+}
+
+impl Applicable {
+    pub const DESKTOP: Self =
+        Self { desktop_recording: true, local_transcription: true, updates: true, appearance: true, remove_key: false };
+    pub const PHONE: Self =
+        Self { desktop_recording: false, local_transcription: false, updates: false, appearance: false, remove_key: true };
+    /// This build's.
+    pub const HERE: Self = if cfg!(target_os = "android") { Self::PHONE } else { Self::DESKTOP };
+}
+
 pub const DEFAULT_TEXT_FONT: &str = "Inter";
 pub const DEFAULT_NOTES_FONT: &str = "Noto Sans Mono";
 pub const FONT_SIZES: std::ops::RangeInclusive<u32> = 8..=32;
@@ -116,6 +142,16 @@ impl Settings {
         }
     }
 
+    /// These settings as they take effect where `applicable` says: without Local transcription, Chunks go to the
+    /// cloud, and without the appearance settings, the theme follows the system.
+    pub fn in_effect(self, applicable: Applicable) -> Self {
+        Self {
+            transcription: if applicable.local_transcription { self.transcription } else { Transcription::Cloud },
+            theme: if applicable.appearance { self.theme } else { Theme::System },
+            ..self
+        }
+    }
+
     /// Records the folder of a file just exported to, so the next export starts there.
     pub fn remember_export(&mut self, saved: &Path) {
         self.last_export_dir = saved.parent().map(Path::to_path_buf);
@@ -130,14 +166,16 @@ fn path() -> PathBuf {
     crate::platform::get().config.join("settings.json")
 }
 
+/// The saved settings, as they take effect on this platform.
 pub fn load() -> Settings {
-    match std::fs::read_to_string(path()) {
+    let saved = match std::fs::read_to_string(path()) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
             tracing::warn!("ignoring unreadable settings: {e}");
             Settings::default()
         }),
         Err(_) => Settings::default(),
-    }
+    };
+    saved.in_effect(Applicable::HERE)
 }
 
 /// Loads, changes and saves the settings, one writer at a time. For writers off the UI's command path, such as the
@@ -305,6 +343,32 @@ mod tests {
         assert!(saved.contains(r#""localModel":"large-v3""#), "{saved}");
         let settings: Settings = serde_json::from_str(&saved).unwrap();
         assert_eq!((settings.transcription, settings.local_model), (Transcription::Local, LocalModel::LargeV3));
+    }
+
+    #[test]
+    fn the_phone_leaves_out_the_desktops_recording_local_transcription_update_and_appearance_settings() {
+        let phone = Applicable::PHONE;
+        assert!(!phone.desktop_recording && !phone.local_transcription && !phone.updates && !phone.appearance);
+        let desktop = Applicable::DESKTOP;
+        assert!(desktop.desktop_recording && desktop.local_transcription && desktop.updates && desktop.appearance);
+    }
+
+    #[test]
+    fn only_the_phone_removes_the_key_from_settings() {
+        assert!(Applicable::PHONE.remove_key);
+        assert!(!Applicable::DESKTOP.remove_key);
+    }
+
+    #[test]
+    fn on_the_phone_settings_transcribe_in_the_cloud_and_follow_the_system_theme() {
+        let saved = Settings { transcription: Transcription::Local, theme: Theme::Dark, display_name: "Darcy".into(), ..Settings::default() };
+
+        let phone = saved.clone().in_effect(Applicable::PHONE);
+        assert_eq!((phone.transcription, phone.theme), (Transcription::Cloud, Theme::System));
+        assert_eq!(phone.display_name, "Darcy");
+
+        let desktop = saved.in_effect(Applicable::DESKTOP);
+        assert_eq!((desktop.transcription, desktop.theme), (Transcription::Local, Theme::Dark));
     }
 
     #[test]
