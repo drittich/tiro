@@ -34,6 +34,21 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- The Quick Settings tile that starts and stops a Meeting. -->
+        <service
+            android:name=".RecordingTile"
+            android:exported="true"
+            android:icon="@drawable/ic_recording"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

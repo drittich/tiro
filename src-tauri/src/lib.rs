@@ -206,6 +206,8 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::start_recording,
         commands::recording_permission_reason,
+        commands::take_tile_start,
+        commands::tile_started,
         commands::stop_recording,
         commands::active_meeting,
         commands::list_meetings,

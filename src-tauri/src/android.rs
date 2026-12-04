@@ -5,6 +5,9 @@
 //!
 //! Recording is Kotlin's too (`RecordingService`): `AudioRecord` in a `microphone` foreground service writes the
 //! room's raw PCM into a pipe whose read end is handed to Rust, and the core Pipeline does the rest.
+//!
+//! The Quick Settings tile (`RecordingTile`) stops a Meeting itself, and starts one by opening Tiro: Kotlin passes
+//! the tap on here as an event, and the UI starts the Meeting through the same `start_recording` as its Start.
 
 use std::error::Error;
 use std::ffi::CString;
@@ -12,8 +15,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 use tiro_core::keyfile::KeyError;
 use tiro_core::platform::{CachedSecrets, DataFolder, Platform, SecretStore};
 
@@ -27,10 +31,57 @@ struct Kotlin(PluginHandle<Wry>);
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("tiro")
         .setup(|app, api| {
-            app.manage(Kotlin(api.register_android_plugin("app.tiro", "TiroPlugin")?));
+            let kotlin = api.register_android_plugin("app.tiro", "TiroPlugin")?;
+            // A Quick Settings tile tap reaches Rust through the Kotlin plugin's event, and the UI through this one.
+            let handle = app.clone();
+            let tile_tapped = Channel::new(move |_| {
+                let _ = handle.emit(TILE_START_EVENT, ());
+                Ok(())
+            });
+            kotlin.run_mobile_plugin::<serde_json::Value>("registerListener", Listener { event: "tileStart", handler: tile_tapped })?;
+            app.manage(Kotlin(kotlin));
             Ok(())
         })
         .build()
+}
+
+/// A Quick Settings tile tap is waiting to start a Meeting. Matches `EVENTS.tileStart` in src/lib/api.ts.
+const TILE_START_EVENT: &str = "tile-start";
+/// Shows a view by name. Matches `EVENTS.navigate` in src/lib/api.ts.
+const NAVIGATE_EVENT: &str = "navigate";
+
+/// Subscribes Rust to an event of the Kotlin plugin, as `addPluginListener` does in JavaScript.
+#[derive(Serialize)]
+struct Listener {
+    event: &'static str,
+    handler: Channel,
+}
+
+#[derive(Deserialize)]
+struct TileStart {
+    requested: bool,
+}
+
+/// Whether a tile tap is waiting to start a Meeting (`RecordingTile` in `gen/android`). Taking it clears it, so
+/// each tap starts at most once, and brings the Live view forward, where the start's progress or error shows.
+pub fn take_tile_start(app: &AppHandle) -> bool {
+    let taken = app.state::<Kotlin>().0.run_mobile_plugin::<TileStart>("takeTileStart", ());
+    let requested = taken.map(|t| t.requested).unwrap_or_else(|e| {
+        tracing::warn!("could not ask about the Quick Settings tile: {e}");
+        false
+    });
+    if requested {
+        let _ = app.emit(NAVIGATE_EVENT, "live");
+    }
+    requested
+}
+
+/// The Meeting a tile tap asked for records: if the tap opened Tiro, it goes back to the background once the
+/// recording service is in the foreground.
+pub fn tile_started(app: &AppHandle) {
+    if let Err(e) = app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("tileStarted", ()) {
+        tracing::warn!("could not send Tiro back after the tile started a Meeting: {e}");
+    }
 }
 
 #[derive(Deserialize)]
