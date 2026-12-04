@@ -53,8 +53,14 @@ fn chunk_file(dir: &Path, track: Track, index: u32) -> QueuedChunk {
     }
 }
 
+/// The next event about a Chunk's outcome (or the Track), skipping the `Queued` notices.
 async fn next(events: &mut UnboundedReceiver<QueueEvent>) -> QueueEvent {
-    tokio::time::timeout(Duration::from_secs(3600), events.recv()).await.expect("event").expect("open")
+    loop {
+        match tokio::time::timeout(Duration::from_secs(3600), events.recv()).await.expect("event").expect("open") {
+            QueueEvent::Queued { .. } => continue,
+            event => return event,
+        }
+    }
 }
 
 fn transcribed_text(event: &QueueEvent) -> Option<&str> {

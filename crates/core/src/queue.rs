@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::assembler::ChunkSpan;
+use crate::retry::done_with_chunk;
 use crate::spend::Usage;
 use crate::transcriber::{ChunkAudio, TranscribeError, Transcriber};
 use crate::transcript::{Track, Word};
@@ -27,6 +28,8 @@ pub struct QueuedChunk {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueueEvent {
+    /// A Chunk was queued. Reported before any outcome of that Chunk.
+    Queued { track: Track, span: ChunkSpan },
     Transcribed { track: Track, span: ChunkSpan, words: Vec<Word> },
     Retrying { track: Track, span: ChunkSpan, error: TranscribeError, delay: Duration },
     Failed { track: Track, span: ChunkSpan, error: TranscribeError },
@@ -48,27 +51,46 @@ enum TrackItem {
 /// reorders its own Chunks but never holds up the other Track either. New Chunks queue up while a worker
 /// retries, so recording carries on while offline.
 ///
-/// A transcribed Chunk's file is deleted. A rejected Chunk is kept on disk and skipped. An error every Chunk
+/// A transcribed Chunk's file is deleted, or kept in `recordings/` when "keep recordings" is on. A rejected Chunk is kept on disk and skipped. An error every Chunk
 /// would hit (a ZDR violation, a rejected API key, a local model that won't load) blocks the whole queue: it is reported once and later Chunks are kept on disk untouched.
 pub struct TranscriptionQueue {
     senders: Mutex<HashMap<Track, UnboundedSender<TrackItem>>>,
+    events: UnboundedSender<QueueEvent>,
 }
 
 impl TranscriptionQueue {
     pub fn start(transcriber: Arc<dyn Transcriber>, backoff: Backoff) -> (Self, UnboundedReceiver<QueueEvent>) {
+        Self::start_keeping(transcriber, backoff, false)
+    }
+
+    /// Like [`start`](Self::start), but with `keep_recordings` a transcribed Chunk's file is kept in the Meeting's
+    /// `recordings/` folder instead of deleted.
+    pub fn start_keeping(
+        transcriber: Arc<dyn Transcriber>,
+        backoff: Backoff,
+        keep_recordings: bool,
+    ) -> (Self, UnboundedReceiver<QueueEvent>) {
         let (events, receiver) = unbounded_channel();
         let blocked = Arc::new(AtomicBool::new(false));
         let mut senders = HashMap::new();
         for track in Track::ALL {
             let (sender, chunks) = unbounded_channel();
             senders.insert(track, sender);
-            let worker = Worker { track, transcriber: transcriber.clone(), backoff, events: events.clone(), blocked: blocked.clone() };
+            let worker = Worker {
+                track,
+                transcriber: transcriber.clone(),
+                backoff,
+                keep_recordings,
+                events: events.clone(),
+                blocked: blocked.clone(),
+            };
             tokio::spawn(worker.run(chunks));
         }
-        (Self { senders: Mutex::new(senders) }, receiver)
+        (Self { senders: Mutex::new(senders), events }, receiver)
     }
 
     pub fn enqueue(&self, chunk: QueuedChunk) {
+        let _ = self.events.send(QueueEvent::Queued { track: chunk.track, span: chunk.span });
         self.send(chunk.track, TrackItem::Chunk(chunk));
     }
 
@@ -94,6 +116,7 @@ struct Worker {
     track: Track,
     transcriber: Arc<dyn Transcriber>,
     backoff: Backoff,
+    keep_recordings: bool,
     events: UnboundedSender<QueueEvent>,
     blocked: Arc<AtomicBool>,
 }
@@ -123,9 +146,7 @@ impl Worker {
             }
             let error = match billed.result {
                 Ok(words) => {
-                    if let Err(e) = tokio::fs::remove_file(&chunk.audio.path).await {
-                        tracing::warn!("could not delete {}: {e}", chunk.audio.path.display());
-                    }
+                    done_with_chunk(&chunk.audio.path, self.keep_recordings);
                     let _ = self.events.send(QueueEvent::Transcribed { track: self.track, span: chunk.span, words });
                     return;
                 }
