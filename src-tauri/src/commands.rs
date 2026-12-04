@@ -41,6 +41,23 @@ pub async fn start_recording(app: AppHandle, state: State<'_, AppState>) -> Resu
     recorder::start(&app, &state, None)
 }
 
+/// The phone records an in-person Meeting: the room as one Room Track.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn start_recording(app: AppHandle) -> Result<Meeting, String> {
+    recorder::start_in_person(&app).await
+}
+
+/// Why Start is about to ask for permissions, shown beside it until the microphone is allowed. Always `None` on
+/// the desktop, which asks for none.
+#[tauri::command]
+pub fn recording_permission_reason(#[allow(unused_variables)] app: AppHandle) -> Option<String> {
+    #[cfg(target_os = "android")]
+    return crate::android::recording_permission_reason(&app);
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
 #[tauri::command]
 pub fn stop_recording(app: AppHandle, state: State<'_, AppState>) {
     recorder::stop(&app, &state);
@@ -279,6 +296,13 @@ pub fn save_appearance(
 pub fn set_meeting_screenshots(enabled: bool) -> Result<SettingsView, String> {
     settings::save(&Settings { meeting_screenshots: enabled, ..settings::load() })
         .map_err(|e| format!("could not save settings: {e}"))?;
+    Ok(get_settings())
+}
+
+/// Turns "keep recordings" on or off, for Meetings recorded from now on.
+#[tauri::command]
+pub fn set_keep_recordings(keep: bool) -> Result<SettingsView, String> {
+    settings::save(&Settings { keep_recordings: keep, ..settings::load() }).map_err(|e| format!("could not save settings: {e}"))?;
     Ok(get_settings())
 }
 

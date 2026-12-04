@@ -3,3 +3,7 @@
 # Rust loads TiroPlugin by name, Tauri calls its commands by reflection and fills NewKey from JSON.
 -keep class app.tiro.TiroPlugin { *; }
 -keep class app.tiro.NewKey { *; }
+
+# TiroPlugin's @TauriPlugin lists the permissions it asks for in @Permission annotations, read at run time.
+-keep class app.tauri.annotation.** { *; }
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault

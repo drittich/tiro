@@ -7,10 +7,13 @@ use tiro_core::embeddings::DEFAULT_EMBEDDING_MODEL;
 use tiro_core::export::ScreenshotsMode;
 use tiro_core::local::models::LocalModel;
 use tiro_core::openrouter::DEFAULT_STT_MODEL;
+use tiro_core::pipeline::PipelineConfig;
 use tiro_core::summary::{SummarySettings, DEFAULT_SUMMARY_MODEL};
 use tiro_core::update::Version;
 use tiro_core::xdg::{self, home};
 use serde::{Deserialize, Serialize};
+
+use crate::recorder::SAMPLE_RATE;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -49,6 +52,9 @@ pub struct Settings {
     /// Whether a recording Meeting captures screenshots of the meeting app's window. Only turned on after the
     /// user accepts the consent dialog in Settings.
     pub meeting_screenshots: bool,
+    /// "Keep recordings": each Chunk's audio is kept in the Meeting's `recordings/` folder once transcribed, instead
+    /// of deleted.
+    pub keep_recordings: bool,
     /// Whether Tiro asks GitHub for newer releases; when off, it makes no requests there.
     pub check_for_updates: bool,
     /// The last release the user was notified about, so each is announced once. One that can't be read is
@@ -93,13 +99,27 @@ pub struct Applicable {
     pub appearance: bool,
     /// A Remove button for the API key. The desktop's key file is deleted by hand, as before.
     pub remove_key: bool,
+    /// "Keep recordings". Only the phone offers it so far.
+    pub keep_recordings: bool,
 }
 
 impl Applicable {
-    pub const DESKTOP: Self =
-        Self { desktop_recording: true, local_transcription: true, updates: true, appearance: true, remove_key: false };
-    pub const PHONE: Self =
-        Self { desktop_recording: false, local_transcription: false, updates: false, appearance: false, remove_key: true };
+    pub const DESKTOP: Self = Self {
+        desktop_recording: true,
+        local_transcription: true,
+        updates: true,
+        appearance: true,
+        remove_key: false,
+        keep_recordings: false,
+    };
+    pub const PHONE: Self = Self {
+        desktop_recording: false,
+        local_transcription: false,
+        updates: false,
+        appearance: false,
+        remove_key: true,
+        keep_recordings: true,
+    };
     /// This build's.
     pub const HERE: Self = if cfg!(target_os = "android") { Self::PHONE } else { Self::DESKTOP };
 }
@@ -128,6 +148,7 @@ impl Default for Settings {
             notes_size: 14,
             theme: Theme::default(),
             meeting_screenshots: false,
+            keep_recordings: false,
             check_for_updates: true,
             announced_version: None,
         }
@@ -142,12 +163,18 @@ impl Settings {
         }
     }
 
+    /// How a Meeting's audio is cut, transcribed and kept, for recording and for "Retry failed Chunks".
+    pub fn pipeline(&self) -> PipelineConfig {
+        PipelineConfig { sample_rate: SAMPLE_RATE, keep_recordings: self.keep_recordings, ..PipelineConfig::default() }
+    }
+
     /// These settings as they take effect where `applicable` says: without Local transcription, Chunks go to the
     /// cloud, and without the appearance settings, the theme follows the system.
     pub fn in_effect(self, applicable: Applicable) -> Self {
         Self {
             transcription: if applicable.local_transcription { self.transcription } else { Transcription::Cloud },
             theme: if applicable.appearance { self.theme } else { Theme::System },
+            keep_recordings: applicable.keep_recordings && self.keep_recordings,
             ..self
         }
     }
@@ -369,6 +396,15 @@ mod tests {
 
         let desktop = saved.in_effect(Applicable::DESKTOP);
         assert_eq!((desktop.transcription, desktop.theme), (Transcription::Local, Theme::Dark));
+    }
+
+    #[test]
+    fn keep_recordings_is_offered_and_kept_on_the_phone_only() {
+        let saved = Settings { keep_recordings: true, ..Settings::default() };
+
+        assert!(saved.clone().in_effect(Applicable::PHONE).pipeline().keep_recordings);
+        assert!(!saved.in_effect(Applicable::DESKTOP).pipeline().keep_recordings);
+        assert!(!Settings::default().pipeline().keep_recordings, "off until turned on");
     }
 
     #[test]

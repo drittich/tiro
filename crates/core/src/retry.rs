@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -29,6 +30,23 @@ pub fn parse_chunk_file_name(name: &str) -> Option<(Track, ChunkSpan)> {
     let track = Track::ALL.into_iter().find(|t| t.as_str() == track)?;
     let secs = |s: &str| s.parse::<u64>().ok().map(|ms| ms as f64 / 1000.0);
     Some((track, ChunkSpan { index: index.parse().ok()?, start: secs(start)?, end: secs(end)? }))
+}
+
+/// Where a Meeting keeps its transcribed Chunks' audio when "keep recordings" is on, beside `chunks/`.
+pub const RECORDINGS_DIR: &str = "recordings";
+
+/// Takes a transcribed Chunk out of `chunks/`, so it is never retried: deletes it, or with `keep` moves it to the
+/// Meeting's `recordings/` folder under the same name.
+pub fn done_with_chunk(path: &Path, keep: bool) {
+    let meeting_dir = path.parent().and_then(Path::parent);
+    if let (true, Some(meeting_dir), Some(name)) = (keep, meeting_dir, path.file_name()) {
+        let recordings = meeting_dir.join(RECORDINGS_DIR);
+        if let Err(e) = fs::create_dir_all(&recordings).and_then(|()| fs::rename(path, recordings.join(name))) {
+            tracing::warn!("could not keep {}: {e}", path.display());
+        }
+    } else if let Err(e) = fs::remove_file(path) {
+        tracing::warn!("could not delete {}: {e}", path.display());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -79,9 +97,7 @@ pub async fn retry_failed_chunks(
         spend.record(Some(id), SpendKind::Transcription, billed.usage.as_ref());
         match billed.result {
             Ok(words) => {
-                if let Err(e) = fs::remove_file(&path) {
-                    tracing::warn!("could not delete {}: {e}", path.display());
-                }
+                done_with_chunk(&path, config.keep_recordings);
                 recovered.entry(track).or_default().push((span, words));
                 report.recovered += 1;
             }

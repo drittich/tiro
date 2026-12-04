@@ -14,8 +14,6 @@ use tiro_core::acks::Acks;
 #[cfg(target_os = "linux")]
 use tiro_core::detection::MeetingApp;
 use tiro_core::embeddings::MeaningIndex;
-#[cfg(target_os = "linux")]
-use tiro_core::pipeline::PipelineConfig;
 use tiro_core::pipeline::{Pipeline, PipelineEvent};
 use tiro_core::search::IndexProgress;
 use tiro_core::spend::SpendLedger;
@@ -31,7 +29,12 @@ use crate::jobs;
 #[cfg(target_os = "linux")]
 use crate::screenshots::Capture;
 #[cfg(target_os = "linux")]
-use crate::{capture, settings, transcription, tray};
+use crate::{capture, tray};
+// The phone's capture plugin and foreground service.
+#[cfg(target_os = "android")]
+use crate::android;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::{settings, transcription};
 
 /// The rate every Track is captured at: raw 16 kHz mono s16le.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -69,6 +72,10 @@ pub struct AppState {
 
 pub const PIPELINE_EVENT: &str = "pipeline";
 pub const ACTIVE_MEETING_EVENT: &str = "active-meeting";
+/// The microphone's level in dBFS, a few times a second while the phone records. Matches `EVENTS.inputLevel` in
+/// src/lib/api.ts.
+#[cfg(target_os = "android")]
+pub const INPUT_LEVEL_EVENT: &str = "input-level";
 
 /// The app name in the default title of a Meeting recorded without a Detection prompt.
 #[cfg(target_os = "linux")]
@@ -123,7 +130,7 @@ pub fn start(app: &AppHandle, state: &AppState, detected: Option<MeetingApp>) ->
         meeting.clone(),
         transcriber,
         state.spend.clone(),
-        PipelineConfig { sample_rate: SAMPLE_RATE, ..PipelineConfig::default() },
+        settings.pipeline(),
         inputs,
         move |event: PipelineEvent| on_pipeline_event(&handle, event),
     );
@@ -161,12 +168,13 @@ fn end_capture(app: &AppHandle, state: &AppState) -> Option<ActiveMeeting> {
         }
         tray::set_recording(app, false);
     }
+    // Ends the room audio, so the Pipeline queues its last Chunk.
+    #[cfg(target_os = "android")]
+    android::stop_capture(app);
     let _ = app.emit(ACTIVE_MEETING_EVENT, None::<Meeting>);
     Some(active)
 }
 
-// Only the desktop starts a Meeting so far; the phone's capture is to come.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn on_pipeline_event(app: &AppHandle, mut event: PipelineEvent) {
     match &mut event {
         // The live Transcript is shown without fillers and audio-event tags, like the stored one.
@@ -204,4 +212,120 @@ fn kill_all(capture: &mut Vec<Child>) {
         let _ = child.wait();
     }
     capture.clear();
+}
+
+/// How often the phone reports the microphone's level: every 0.2 s of audio.
+#[cfg(target_os = "android")]
+const LEVEL_WINDOW: usize = SAMPLE_RATE as usize / 5;
+
+/// Starts an in-person Meeting on the phone: the room as one Room Track, recorded by the Kotlin foreground service.
+/// Asks for the microphone and notifications first, the first time.
+#[cfg(target_os = "android")]
+pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
+    use std::sync::OnceLock;
+    use tiro_core::in_person::{self, StartError};
+    use tiro_core::level::LevelMeter;
+
+    let state = app.state::<AppState>();
+    let refusal = |active: &Option<ActiveMeeting>| {
+        active.as_ref().map(|a| StartError::AlreadyRecording(a.meeting.title.clone()).to_string())
+    };
+    if let Some(refused) = refusal(&state.active.lock().unwrap()) {
+        return Err(refused);
+    }
+    let settings = settings::load();
+    // Without the key nothing could be transcribed: refuse before asking for the microphone.
+    let transcriber = transcription::transcriber(&settings)?;
+    android::ensure_recording_permissions(app).await?;
+
+    let mut active = state.active.lock().unwrap();
+    if let Some(refused) = refusal(&active) {
+        return Err(refused);
+    }
+    let room = android::start_capture(app)?;
+    let handle = app.clone();
+    let room = LevelMeter::new(room, LEVEL_WINDOW, move |db| {
+        let _ = handle.emit(INPUT_LEVEL_EVENT, db);
+    });
+    // Known once the Meeting exists. Audio that ends before then failed at once, and the Pipeline's `Finished`
+    // reports that.
+    let started: Arc<OnceLock<String>> = Arc::default();
+    let handle = app.clone();
+    let meeting_id = started.clone();
+    let room = EndOfCapture::new(room, move || {
+        if let Some(id) = meeting_id.get() {
+            capture_ended(&handle, id);
+        }
+    });
+    let handle = app.clone();
+    let recording = in_person::start(
+        state.store.clone(),
+        transcriber,
+        state.spend.clone(),
+        settings.pipeline(),
+        Box::new(room),
+        Local::now().fixed_offset(),
+        move |event: PipelineEvent| on_pipeline_event(&handle, event),
+    );
+    let recording = match recording {
+        Ok(recording) => recording,
+        Err(e) => {
+            android::stop_capture(app);
+            return Err(e.to_string());
+        }
+    };
+    let meeting = recording.meeting.clone();
+    let _ = started.set(meeting.id.clone());
+    *active = Some(ActiveMeeting { meeting: meeting.clone(), pipeline: recording.pipeline });
+    drop(active);
+    let _ = app.emit(ACTIVE_MEETING_EVENT, Some(&meeting));
+    Ok(meeting)
+}
+
+/// The room audio ended while the Meeting was still recording: Stop was tapped in the notification, or the
+/// microphone failed. Either way the Meeting stops as if Stop were tapped in the app, and a failure is reported.
+#[cfg(target_os = "android")]
+fn capture_ended(app: &AppHandle, meeting_id: &str) {
+    let state = app.state::<AppState>();
+    let recording = state.active.lock().unwrap().as_ref().is_some_and(|a| a.meeting.id == meeting_id);
+    if !recording {
+        // Stopped from the app.
+        return;
+    }
+    if let Some(problem) = android::capture_problem(app) {
+        let message = format!("Recording stopped: {problem}");
+        let _ = app.emit(PIPELINE_EVENT, PipelineEvent::Error { meeting_id: meeting_id.to_owned(), message });
+    }
+    stop(app, &state);
+}
+
+/// Calls `on_end` once when the reader ends or fails, before the Pipeline sees it end.
+#[cfg(target_os = "android")]
+struct EndOfCapture<R> {
+    inner: R,
+    on_end: Option<Box<dyn FnOnce() + Send>>,
+}
+
+#[cfg(target_os = "android")]
+impl<R> EndOfCapture<R> {
+    fn new(inner: R, on_end: impl FnOnce() + Send + 'static) -> Self {
+        Self { inner, on_end: Some(Box::new(on_end)) }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl<R: std::io::Read> std::io::Read for EndOfCapture<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.inner.read(buf);
+        let ended = match &result {
+            Ok(n) => *n == 0 && !buf.is_empty(),
+            Err(e) => e.kind() != std::io::ErrorKind::Interrupted,
+        };
+        if ended {
+            if let Some(on_end) = self.on_end.take() {
+                on_end();
+            }
+        }
+        result
+    }
 }

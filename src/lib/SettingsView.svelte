@@ -43,6 +43,8 @@
   let summaryPrompt = $state("");
   let autostart = $state(false);
   let meetingScreenshots = $state(false);
+  let keepRecordings = $state(false);
+  let keepRecordingsProblem = $state<string | null>(null);
   let screenshotsProblem = $state<string | null>(null);
   let textFont = $state("");
   let textSize = $state(15);
@@ -93,6 +95,7 @@
       summaryPrompt = v.summaryPrompt ?? v.defaultSummaryPrompt;
       autostart = v.autostart;
       meetingScreenshots = v.meetingScreenshots;
+      keepRecordings = v.keepRecordings;
       checkForUpdates = v.checkForUpdates;
       ({ textFont, textSize, notesFont, notesSize, theme } = v);
       saved = snapshot();
@@ -214,6 +217,19 @@
       meetingScreenshots = (await api.setMeetingScreenshots(enabled)).meetingScreenshots;
     } catch (e) {
       screenshotsProblem = String(e);
+    }
+  }
+
+  /** Saved at once, apart from the Save button. */
+  async function toggleKeepRecordings(event: Event) {
+    const checkbox = event.currentTarget as HTMLInputElement;
+    const keep = checkbox.checked;
+    checkbox.checked = keepRecordings;
+    keepRecordingsProblem = null;
+    try {
+      keepRecordings = (await api.setKeepRecordings(keep)).keepRecordings;
+    } catch (e) {
+      keepRecordingsProblem = String(e);
     }
   }
 
@@ -419,6 +435,20 @@
               {/if}
             </div>
           {/if}
+        {/if}
+        {#if applies?.keepRecordings}
+          <div class="checks">
+            <div class="check-row">
+              <label class="check">
+                <span class="text">
+                  <span class="label">Keep recordings</span>
+                  <span class="hint">Keeps each Chunk's audio in the Meeting's folder once it is transcribed, instead of deleting it. Saved as soon as you change it.</span>
+                </span>
+                <input type="checkbox" checked={keepRecordings} onchange={toggleKeepRecordings} />
+              </label>
+              {#if keepRecordingsProblem}<p class="problem">{keepRecordingsProblem}</p>{/if}
+            </div>
+          </div>
         {/if}
       </section>
 

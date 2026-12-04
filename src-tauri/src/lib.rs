@@ -204,8 +204,8 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
 /// The commands the UI invokes.
 fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        #[cfg(target_os = "linux")]
         commands::start_recording,
+        commands::recording_permission_reason,
         commands::stop_recording,
         commands::active_meeting,
         commands::list_meetings,
@@ -218,6 +218,7 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         #[cfg(target_os = "linux")]
         commands::list_microphones,
         commands::save_summary_settings,
+        commands::set_keep_recordings,
         #[cfg(target_os = "linux")]
         commands::set_autostart,
         #[cfg(target_os = "linux")]

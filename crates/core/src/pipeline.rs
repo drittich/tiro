@@ -37,6 +37,9 @@ pub struct PipelineConfig {
     /// How far apart (seconds) a You word and the Others word it echoes may be.
     pub echo_window_secs: f64,
     pub backoff: Backoff,
+    /// "Keep recordings": each transcribed Chunk's audio is kept in the Meeting's `recordings/` folder instead of
+    /// deleted.
+    pub keep_recordings: bool,
 }
 
 /// How each Track's audio is cut into Chunks.
@@ -58,6 +61,7 @@ impl Default for PipelineConfig {
             max_segment_secs: 30.0,
             echo_window_secs: 1.0,
             backoff: Backoff { initial: std::time::Duration::from_secs(2), max: std::time::Duration::from_secs(60) },
+            keep_recordings: false,
         }
     }
 }
@@ -71,6 +75,8 @@ pub enum PipelineEvent {
     Retrying { meeting_id: String, track: Track, message: String, delay_secs: u64 },
     /// A problem retrying cannot fix. Recording carries on and Chunks stay on disk.
     Error { meeting_id: String, message: String },
+    /// How many Chunks are queued and not yet transcribed (or given up on). Grows while transcription falls behind.
+    Waiting { meeting_id: String, chunks: usize },
     /// Every Chunk has been processed: the capture ended (stopped, or failed on its own) and the queue drained.
     Finished { meeting_id: String },
 }
@@ -92,7 +98,7 @@ impl Pipeline {
         inputs: Vec<(Track, Box<dyn Read + Send>)>,
         on_event: impl Fn(PipelineEvent) + Send + 'static,
     ) -> Self {
-        let (queue, events) = TranscriptionQueue::start(transcriber, config.backoff);
+        let (queue, events) = TranscriptionQueue::start_keeping(transcriber, config.backoff, config.keep_recordings);
         let queue = Arc::new(queue);
 
         let tracks: Vec<Track> = inputs.iter().map(|(t, _)| *t).collect();
@@ -203,10 +209,20 @@ async fn assemble(
     let mut transcript = TranscriptBuilder::new(&tracks, assembler_config, config.echo_window_secs);
     let id = meeting.id.clone();
     let mut incomplete = false;
+    let mut waiting = 0usize;
 
     while let Some(event) = events.recv().await {
         let released = match event {
-            QueueEvent::Transcribed { track, span, words } => transcript.accept(track, span, words),
+            QueueEvent::Queued { .. } => {
+                waiting += 1;
+                on_event(PipelineEvent::Waiting { meeting_id: id.clone(), chunks: waiting });
+                vec![]
+            }
+            QueueEvent::Transcribed { track, span, words } => {
+                waiting = waiting.saturating_sub(1);
+                on_event(PipelineEvent::Waiting { meeting_id: id.clone(), chunks: waiting });
+                transcript.accept(track, span, words)
+            }
             QueueEvent::Silent { track, until } => transcript.silent(track, until),
             QueueEvent::Drained { track } => transcript.drain(track),
             QueueEvent::Charged { usage } => {
@@ -224,6 +240,8 @@ async fn assemble(
             }
             QueueEvent::Failed { track, span, error } => {
                 incomplete = true;
+                waiting = waiting.saturating_sub(1);
+                on_event(PipelineEvent::Waiting { meeting_id: id.clone(), chunks: waiting });
                 on_event(PipelineEvent::Error {
                     meeting_id: id.clone(),
                     message: format!("{} Chunk at {:.0}s was skipped: {error}", track.as_str(), span.start),
