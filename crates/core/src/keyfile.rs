@@ -1,4 +1,4 @@
-//! The OpenRouter API key file: the only place the key lives.
+//! The OpenRouter API key file: the only place the key lives on Linux.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -36,6 +36,13 @@ impl SecretStore for Keyfile {
 
     fn write_key(&self, key: &str) -> Result<(), KeyError> {
         write_key(&self.path, key)
+    }
+
+    fn remove_key(&self) -> Result<(), KeyError> {
+        match fs::remove_file(&self.path) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(KeyError::Io(e.to_string())),
+            _ => Ok(()),
+        }
     }
 
     fn location(&self) -> String {

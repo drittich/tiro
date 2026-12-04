@@ -176,6 +176,8 @@
   .app {
     display: flex;
     height: 100vh;
+    /* The phone draws Tiro edge to edge: keep clear of its status and navigation bars. Zero on the desktop. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   nav {
     flex: none;

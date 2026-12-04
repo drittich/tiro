@@ -71,3 +71,16 @@ fn the_key_file_is_a_secret_store_that_still_refuses_a_loose_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(secrets.read_key(), Err(KeyError::InsecurePermissions { path: path.clone(), mode: 0o644 }));
 }
+
+#[test]
+fn removing_the_key_deletes_the_file_and_removing_it_again_is_fine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config/tiro/openrouter.key");
+    let secrets = Keyfile::new(path.clone());
+    secrets.write_key("sk-or-v1-new").unwrap();
+
+    secrets.remove_key().unwrap();
+    assert!(!path.exists());
+    assert_eq!(secrets.read_key(), Err(KeyError::Missing(path.clone())));
+    secrets.remove_key().unwrap();
+}

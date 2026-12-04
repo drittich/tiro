@@ -23,7 +23,7 @@ use crate::asking;
 use crate::capture::{self, Microphone};
 use crate::embedding::{self, EmbeddingProgress};
 use crate::recorder::{self, AppState};
-use crate::settings::{self, Settings, Theme, Transcription};
+use crate::settings::{self, Applicable, Settings, Theme, Transcription};
 use crate::jobs;
 #[cfg(target_os = "linux")]
 use crate::local::{self, LocalStatus};
@@ -135,6 +135,8 @@ pub struct SettingsView {
     default_summary_prompt: &'static str,
     /// Whether the login autostart entry exists; the entry itself is the setting.
     autostart: bool,
+    /// Which settings apply on this platform; Settings leaves out the rest.
+    applicable: Applicable,
 }
 
 #[tauri::command]
@@ -154,6 +156,7 @@ pub fn get_settings() -> SettingsView {
         // The phone has no login autostart.
         #[cfg(not(target_os = "linux"))]
         autostart: false,
+        applicable: Applicable::HERE,
     }
 }
 
@@ -186,6 +189,13 @@ pub fn save_settings(
     let mic = mic.filter(|m| !m.is_empty());
     settings::save(&Settings { transcription, stt_model: stt_model.into(), local_model, mic, ..settings::load() })
         .map_err(|e| format!("could not save settings: {e}"))?;
+    Ok(get_settings())
+}
+
+/// Forgets the API key, so nothing that needs OpenRouter runs until a new one is set.
+#[tauri::command]
+pub fn remove_api_key() -> Result<SettingsView, String> {
+    crate::platform::get().secrets.remove_key().map_err(|e| e.to_string())?;
     Ok(get_settings())
 }
 
