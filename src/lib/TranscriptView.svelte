@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import { clock, screenshotUrl, trackLabel, type ScreenshotView, type Segment } from "./api";
+  import { onDestroy, tick } from "svelte";
+  import { api, clock, screenshotUrl, trackLabel, type ScreenshotView, type Segment, type SegmentAudio } from "./api";
   import Divider, { LINE } from "./Divider.svelte";
   import ScreenshotViewer from "./ScreenshotViewer.svelte";
   import { screenshotPanelHeight } from "./sizes.svelte";
@@ -211,6 +211,101 @@
     setTimeout(() => el.classList.remove("found"), FOUND_MS);
   }
 
+  // Kept recordings ("keep recordings", on the phone): a Segment with audio gets a play button; one without, none.
+  // Only a Meeting's Transcript, not the Live view's, which has no meetingId.
+  let audio = $state<(SegmentAudio | null)[]>([]);
+  $effect(() => {
+    const id = meetingId;
+    const shown = segments;
+    audio = [];
+    if (!id || !shown.length) return;
+    api
+      .segmentAudio(id)
+      .then((found) => {
+        // A reply for other Segments than those shown now (reloaded meanwhile) is dropped.
+        if (id === meetingId && shown === segments && found.length === shown.length) audio = found;
+      })
+      .catch(() => {});
+  });
+
+  /** One player for the Transcript; each kept file is read once, as a Blob. */
+  const player = typeof Audio === "undefined" ? null : new Audio();
+  const blobs = new Map<string, string>();
+  /** The Segment playing, as its index in `segments`. */
+  let playing = $state<number | null>(null);
+  /** Where in the file the playing Segment ends. */
+  let stopAt = Infinity;
+
+  async function blobUrl(file: string): Promise<string> {
+    const key = `${meetingId}/${file}`;
+    let url = blobs.get(key);
+    if (!url) {
+      const bytes = await api.recording(meetingId, file);
+      url = URL.createObjectURL(new Blob([bytes], { type: "audio/ogg; codecs=opus" }));
+      blobs.set(key, url);
+    }
+    return url;
+  }
+
+  async function play(i: number) {
+    const found = audio[i];
+    if (!player || !found) return;
+    if (playing === i) {
+      stop();
+      return;
+    }
+    stop();
+    playing = i;
+    const segment = segments[i];
+    stopAt = found.offset + Math.max(0, segment.end - segment.start);
+    try {
+      const url = await blobUrl(found.file);
+      if (playing !== i) return;
+      if (player.src !== url) {
+        player.src = url;
+        await new Promise((resolve, reject) => {
+          player.addEventListener("loadedmetadata", resolve, { once: true });
+          player.addEventListener("error", reject, { once: true });
+        });
+      }
+      if (playing !== i) return;
+      player.currentTime = found.offset;
+      await player.play();
+    } catch {
+      if (playing === i) playing = null;
+    }
+  }
+
+  function stop() {
+    player?.pause();
+    playing = null;
+  }
+
+  player?.addEventListener("timeupdate", () => {
+    if (playing !== null && player.currentTime >= stopAt) stop();
+  });
+  player?.addEventListener("ended", () => (playing = null));
+
+  $effect(() => {
+    void meetingId;
+    stop();
+    for (const url of blobs.values()) URL.revokeObjectURL(url);
+    blobs.clear();
+    player?.removeAttribute("src");
+  });
+
+  onDestroy(() => {
+    stop();
+    for (const url of blobs.values()) URL.revokeObjectURL(url);
+  });
+
+  // A Segment's index in `segments`, from its row in `list`.
+  const segmentIndex = $derived.by(() => {
+    const out = new Map<Segment, number>();
+    segments.forEach((s, i) => out.set(s, i));
+    return out;
+  });
+
   function onScrub(e: Event & { currentTarget: HTMLInputElement }) {
     show(e.currentTarget.valueAsNumber);
   }
@@ -245,9 +340,29 @@
           </button>
         </div>
       {:else}
-        <div class="segment {row.segment.track}" bind:this={rows[k]}>
+        {@const i = segmentIndex.get(row.segment) ?? -1}
+        <div class="segment {row.segment.track}" class:playing={playing === i} bind:this={rows[k]}>
           <span class="who" data-nofind>{trackLabel(row.segment.track)}</span>
-          <time data-nofind>{clock(row.segment.start)}</time>
+          {#if audio[i]}
+            <button
+              class="play"
+              onclick={() => play(i)}
+              aria-label="{playing === i ? 'Stop' : 'Play'} the audio at {clock(row.segment.start)}"
+              aria-pressed={playing === i}
+              data-nofind
+            >
+              <time>{clock(row.segment.start)}</time>
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                {#if playing === i}
+                  <rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" />
+                {:else}
+                  <path d="M4 2.5v11l9.5-5.5z" fill="currentColor" />
+                {/if}
+              </svg>
+            </button>
+          {:else}
+            <time data-nofind>{clock(row.segment.start)}</time>
+          {/if}
           <p>{row.segment.text}</p>
         </div>
       {/if}
@@ -363,10 +478,37 @@
     background: var(--accent-bg);
     box-shadow: 0 0 0 0.43rem var(--accent-bg);
   }
-  .segment time {
+  .segment time,
+  .segment .play {
     grid-column: 1;
     grid-row: 1 / span 2;
     padding-top: 0.21rem;
+  }
+  /* The time column of a Segment with kept audio: tall as its row, so a finger finds it. */
+  .segment .play {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.36rem;
+    min-height: 44px;
+    padding: 0.21rem 0 0;
+    border: none;
+    background: none;
+    color: var(--muted);
+    text-align: left;
+    cursor: pointer;
+  }
+  .segment .play time {
+    padding-top: 0;
+  }
+  .segment .play svg {
+    flex: none;
+    margin-top: 0.14rem;
+  }
+  .segment.playing .play {
+    color: var(--accent);
+  }
+  .segment.playing .play time {
+    color: var(--accent);
   }
   .segment .who {
     grid-column: 2;

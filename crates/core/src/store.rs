@@ -9,6 +9,7 @@ use chrono::{DateTime, FixedOffset};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
+use crate::recordings::{self, SegmentAudio};
 use crate::screenshots::{self, Screenshot};
 use crate::search::{self, Fragment, Hit, Passage, Place};
 use crate::summary::Summary;
@@ -331,6 +332,26 @@ impl MeetingStore {
         let Some(screenshot) = self.screenshot(id, file_name)? else { return Ok(false) };
         fs::remove_file(&screenshot.path)?;
         Ok(true)
+    }
+
+    /// For each of these Segments of Meeting `id` (as shown, say), in order, the kept recording that plays it: none
+    /// for every Segment when nothing was kept.
+    pub fn segment_audio(&self, id: &str, segments: &[Segment]) -> Result<Vec<Option<SegmentAudio>>> {
+        let dir = self.meeting_dir(id)?;
+        read_meta(&dir)?;
+        let kept = recordings::list(&dir)?;
+        Ok(segments.iter().map(|s| recordings::for_segment(&kept, s)).collect())
+    }
+
+    /// The audio of Meeting `id`'s kept recording with this file name, if it has one. Only ever a file in that
+    /// Meeting's `recordings/` that the listing returns.
+    pub fn recording(&self, id: &str, file_name: &str) -> Result<Option<Vec<u8>>> {
+        let dir = self.meeting_dir(id)?;
+        read_meta(&dir)?;
+        match recordings::list(&dir)?.into_iter().find(|r| r.file == file_name) {
+            Some(r) => Ok(Some(fs::read(dir.join(crate::retry::RECORDINGS_DIR).join(r.file))?)),
+            None => Ok(None),
+        }
     }
 
     /// The folder of Meeting `id`, refusing ids that are not a single folder name.

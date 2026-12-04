@@ -8,6 +8,7 @@ use tiro_core::autostart::{self, default_autostart_path};
 use tiro_core::export::{self, ScreenshotsMode};
 use tiro_core::local::models::LocalModel;
 use tiro_core::keyfile::KeyError;
+use tiro_core::recordings::SegmentAudio;
 use tiro_core::retry::RetryReport;
 use tiro_core::search::{self, IndexProgress, Meaning, SearchResults};
 use tiro_core::spend::{self, MeetingSpend, SpendSummary};
@@ -15,7 +16,7 @@ use tiro_core::store::{Meeting, MeetingStatus};
 use tiro_core::summary::{Summary, TWO_TRACK_PROMPT_TEMPLATE};
 use tiro_core::transcript::{self, Segment};
 use serde::Serialize;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, State};
 
 use crate::asking;
@@ -167,6 +168,27 @@ pub fn meeting_screenshots(state: State<'_, AppState>, meeting_id: String) -> Re
         .iter()
         .map(|s| ScreenshotView { file: s.file_name(), ms: s.ms, position: tiro_core::screenshots::position(&shown, s.ms) })
         .collect())
+}
+
+/// For each Segment the `transcript` command returns, in order, the kept recording that plays it, or null. All
+/// null when "keep recordings" kept nothing, as on the desktop.
+#[tauri::command]
+pub fn segment_audio(state: State<'_, AppState>, meeting_id: String) -> Result<Vec<Option<SegmentAudio>>, String> {
+    let meeting = meeting(&state, &meeting_id)?;
+    let shown = state.store.transcript(&meeting).map(|s| transcript::cleaned(&s)).map_err(|e| e.to_string())?;
+    state.store.segment_audio(&meeting_id, &shown).map_err(|e| e.to_string())
+}
+
+/// A kept recording's OGG/Opus bytes, sent raw (an ArrayBuffer in the UI) for the Transcript view to play from a
+/// Blob. A command rather than a URI scheme, so the phone's WebView, which fetches media outside Tauri's request
+/// interception, plays it as the desktop's does.
+#[tauri::command]
+pub fn recording(state: State<'_, AppState>, meeting_id: String, file: String) -> Result<Response, String> {
+    match state.store.recording(&meeting_id, &file) {
+        Ok(Some(bytes)) => Ok(Response::new(bytes)),
+        Ok(None) => Err("That recording is no longer there.".into()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Deletes one of the Meeting's Screenshots for good. Refused until the Meeting has stopped, since capture may still

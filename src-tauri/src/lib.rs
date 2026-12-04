@@ -223,6 +223,8 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::transcript,
         commands::meeting_screenshots,
         commands::delete_screenshot,
+        commands::segment_audio,
+        commands::recording,
         commands::get_settings,
         commands::save_settings,
         commands::remove_api_key,

@@ -24,6 +24,7 @@ pub mod openrouter;
 pub mod pipeline;
 pub mod platform;
 pub mod queue;
+pub mod recordings;
 pub mod retry;
 pub mod screenshots;
 pub mod search;
