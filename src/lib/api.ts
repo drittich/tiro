@@ -67,6 +67,14 @@ export interface ScreenshotView {
   position: number;
 }
 
+/** Matches `SegmentAudio` in crates/core/src/recordings.rs: the kept recording that plays a Segment. */
+export interface SegmentAudio {
+  /** The file name in the Meeting's `recordings/`, read with `api.recording`. */
+  file: string;
+  /** Where in that file the Segment starts, in seconds. */
+  offset: number;
+}
+
 /** Matches `ScreenshotsMode` in crates/core/src/export.rs. */
 export type ScreenshotsMode = "none" | "folder" | "embedded";
 
@@ -374,6 +382,10 @@ export const api = {
   transcript: (meetingId: string) => invoke<Segment[]>("transcript", { meetingId }),
   /** The Meeting's Screenshots by time, placed in the Transcript `transcript` returns. */
   screenshots: (meetingId: string) => invoke<ScreenshotView[]>("meeting_screenshots", { meetingId }),
+  /** For each Segment `transcript` returns, the kept recording that plays it; all null when none were kept. */
+  segmentAudio: (meetingId: string) => invoke<(SegmentAudio | null)[]>("segment_audio", { meetingId }),
+  /** A kept recording's OGG/Opus bytes. */
+  recording: (meetingId: string, file: string) => invoke<ArrayBuffer>("recording", { meetingId, file }),
   /** Deletes one Screenshot's file for good; refused until the Meeting has stopped. */
   deleteScreenshot: (meetingId: string, file: string) => invoke<void>("delete_screenshot", { meetingId, file }),
   getSettings: () => invoke<SettingsView>("get_settings"),
