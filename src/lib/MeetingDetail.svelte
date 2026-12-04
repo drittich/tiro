@@ -24,7 +24,7 @@
   import { renderMarkdown } from "./markdown";
   import NotesEditor from "./NotesEditor.svelte";
   import { layout } from "./layout.svelte";
-  import { onPhone } from "./live.svelte";
+  import { onPhone } from "./platform";
   import { meetingLength } from "./meetings";
   import NotesSplit from "./NotesSplit.svelte";
   import ScreenshotViewer from "./ScreenshotViewer.svelte";

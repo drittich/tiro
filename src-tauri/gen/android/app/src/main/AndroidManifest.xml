@@ -33,6 +33,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The Quick Settings tile opens Tiro through this alias to start a Meeting. It isn't exported, so only
+             Tiro itself can launch it, and MainActivity acts on the tile's start only when it arrives this way. -->
+        <activity-alias
+            android:name=".TileStart"
+            android:targetActivity=".MainActivity"
+            android:exported="false" />
+
         <service
             android:name=".RecordingService"
             android:exported="false"

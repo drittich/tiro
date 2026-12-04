@@ -189,7 +189,7 @@ class RecordingService : Service() {
     var audio: AudioRecord? = null
     val want = wanted
     chosen = want?.let { InputDevices.find(audioManager, it) }
-    if (want != null && chosen == null) fellBack(want.substringAfter(':'), "notConnected")
+    if (want != null && chosen == null) report(CaptureEvent.fellBack(want.substringAfter(':'), CaptureEvent.NOT_CONNECTED))
     audioManager.registerAudioDeviceCallback(devices, main)
     try {
       ParcelFileDescriptor.AutoCloseOutputStream(out).use { stream ->
@@ -205,7 +205,7 @@ class RecordingService : Service() {
               close(record)
               audio = null
               record = open(null).also { audio = it }
-              fellBack(mic.name, "disconnected")
+              report(CaptureEvent.fellBack(mic.name, CaptureEvent.DISCONNECTED))
             }
           }
           val n = record.read(buffer, 0, buffer.size)
@@ -256,7 +256,7 @@ class RecordingService : Service() {
     silenced = now
     Log.i(TAG, if (now) "the microphone is silenced: recording is paused" else "the microphone is back: recording resumed")
     if (worker != null) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
-    report(JSObject().put("kind", if (now) "paused" else "resumed"))
+    report(if (now) CaptureEvent.paused() else CaptureEvent.resumed())
   }
 
   /**
@@ -311,11 +311,6 @@ class RecordingService : Service() {
       audioManager.clearCommunicationDevice()
       communicating = false
     }
-  }
-
-  /** Tells the app that recording is on the phone's microphones instead of `device`, and why. */
-  private fun fellBack(device: String, cause: String) {
-    report(JSObject().put("kind", "fellBack").put("device", device).put("cause", cause))
   }
 
   private fun report(event: JSObject) {
@@ -380,4 +375,28 @@ class RecordingService : Service() {
       .addAction(Notification.Action.Builder(null, "Stop", stop).setAuthenticationRequired(false).build())
       .build()
   }
+}
+
+/**
+ * What [RecordingService] reports while it records, as Rust reads it (`CaptureEvent` in src-tauri/src/phone_mic.rs):
+ * a JSON object whose `kind` names the event.
+ */
+object CaptureEvent {
+  const val FELL_BACK = "fellBack"
+  const val PAUSED = "paused"
+  const val RESUMED = "resumed"
+
+  /** Why it [FELL_BACK]: the chosen mic wasn't connected at Start, or it disconnected mid-Meeting. */
+  const val NOT_CONNECTED = "notConnected"
+  const val DISCONNECTED = "disconnected"
+
+  /** Recording moved to the phone's own microphones instead of `device`, for `cause`. */
+  fun fellBack(device: String, cause: String): JSObject =
+    JSObject().put("kind", FELL_BACK).put("device", device).put("cause", cause)
+
+  /** The OS silenced the microphone. */
+  fun paused(): JSObject = JSObject().put("kind", PAUSED)
+
+  /** The OS gave the microphone back. */
+  fun resumed(): JSObject = JSObject().put("kind", RESUMED)
 }

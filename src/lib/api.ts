@@ -292,6 +292,7 @@ export interface SettingsView {
   askModel: string;
   /** null uses the built-in template. */
   summaryPrompt: string | null;
+  /** The built-in template: the two-Track one on the desktop, the Room one on the phone. */
   defaultSummaryPrompt: string;
   displayName: string;
   keyPath: string;
@@ -320,7 +321,10 @@ export interface SettingsView {
   applicable: Applicable;
 }
 
-/** Matches `Applicable` in src-tauri/src/settings.rs. All true on the desktop, all false on the phone. */
+/**
+ * Matches `Applicable` in src-tauri/src/settings.rs. The first four apply only on the desktop, and `removeKey`,
+ * `keepRecordings` and `phoneMic` only on the phone.
+ */
 export interface Applicable {
   /** The microphone for the You Track, login autostart and Meeting screenshots. */
   desktopRecording: boolean;

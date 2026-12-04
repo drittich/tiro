@@ -170,7 +170,7 @@ TIRO_TEST_MODEL=~/.local/share/tiro/models/ggml-large-v3-turbo-q8_0.bin \
 
 ### Building the Android app
 
-The phone app (a Nothing Phone (3), Android 15 or later, `arm64-v8a`) is the same Tauri app, built from `src-tauri/gen/android`. It is cloud-only and still in progress: it opens, keeps its settings and the OpenRouter key, and lists Meetings, but can't record yet. Besides the NDK and Rust target above, you need the Android SDK with platform 37 and build-tools (under `ANDROID_HOME`, by default `~/Android/Sdk`) and JDK 21 (`JAVA_HOME`, or `~/.local/opt/jdk-21`).
+The phone app (a Nothing Phone (3), Android 15 or later, `arm64-v8a`) is the same Tauri app, built from `src-tauri/gen/android`. It records in-person Meetings: the phone lies on the table and records the room as one Room Track, in a foreground service that keeps going with the screen off and the phone locked, started from the app or a Quick Settings tile and stopped from either or from the notification. It can record from a wired or Bluetooth headset mic instead. The phone is cloud-only: Chunks go to OpenRouter (Cloud transcription), and Local transcription isn't built for Android (ADR-0007). Transcripts, Summaries, Notes, Tags, Search, Ask and Spend work as on the desktop, in a layout made for the phone, and a Meeting's Markdown export can be shared or saved. Besides the NDK and Rust target above, you need the Android SDK with platform 37 and build-tools (under `ANDROID_HOME`, by default `~/Android/Sdk`) and JDK 21 (`JAVA_HOME`, or `~/.local/opt/jdk-21`).
 
 An APK is signed with your own key, which stays outside the repo. Create it once, and back it and its password up: a later APK signed with another key can't install over the first one, and uninstalling Tiro deletes its Meetings.
 
