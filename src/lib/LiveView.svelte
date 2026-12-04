@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { live, onPhone } from "./live.svelte";
+  import { live } from "./live.svelte";
+  import { layout } from "./layout.svelte";
+  import { onPhone } from "./platform";
   import NotesEditor from "./NotesEditor.svelte";
   import NotesSplit from "./NotesSplit.svelte";
   import TranscriptView from "./TranscriptView.svelte";
@@ -16,16 +18,20 @@
 
   const title = $derived(live.meeting?.title ?? "No Meeting yet");
 
-  /** The level meter's fill: -75 dBFS and below is empty, -15 dBFS and above full. The phone's
+  /** The level meter's range in dBFS: empty at the floor and below, full at the ceiling and above. The phone's
    * voice-recognition input is quiet, so speech across a table stays far below 0 dBFS. */
-  const levelFill = $derived(live.level === null ? 0 : Math.min(1, Math.max(0, (live.level + 75) / 60)));
+  const METER_FLOOR = -75;
+  const METER_CEILING = -15;
+  const levelFill = $derived(
+    live.level === null ? 0 : Math.min(1, Math.max(0, (live.level - METER_FLOOR) / (METER_CEILING - METER_FLOOR))),
+  );
 
   function renameOnEnter(event: KeyboardEvent) {
     if (event.key === "Enter") (event.currentTarget as HTMLInputElement).blur();
   }
 </script>
 
-<section class="live">
+<section class="live" class:phone={layout.phone}>
   <header>
     <button class="back" onclick={() => onback?.()} aria-label="Back to Meetings" title="Back to Meetings">
       <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
@@ -60,7 +66,7 @@
       </label>
       {#if live.recording}
         <div class="gauges">
-          <span class="meter" role="meter" aria-label="Input level" aria-valuemin={-60} aria-valuemax={0} aria-valuenow={live.level ?? -60}>
+          <span class="meter" role="meter" aria-label="Input level" aria-valuemin={METER_FLOOR} aria-valuemax={METER_CEILING} aria-valuenow={Math.min(METER_CEILING, Math.max(METER_FLOOR, live.level ?? METER_FLOOR))}>
             <span class="fill" style:width="{levelFill * 100}%"></span>
           </span>
           <span class="waiting">{live.waiting === 1 ? "1 Chunk waiting" : `${live.waiting} Chunks waiting`}</span>
@@ -325,10 +331,10 @@
     h2.in-notes {
       visibility: hidden;
     }
-    /* "Stop" alone keeps the button on the header's one row beside the Recording chip. */
-    .long {
-      display: none;
-    }
+  }
+  /* In the phone layout, "Stop" alone keeps the button on the header's one row beside the Recording chip. */
+  .phone .long {
+    display: none;
   }
   /* Leave the Transcript and Notes room in a short window. */
   @media (max-height: 560px) {

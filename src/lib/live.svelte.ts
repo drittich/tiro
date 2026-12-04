@@ -9,10 +9,8 @@ import {
   type ScreenshotsEvent,
   type Segment,
 } from "./api";
+import { onPhone } from "./platform";
 import { answerTile } from "./tile";
-
-/** Tiro runs on the phone (Android), which records in-person Meetings as one Room Track. */
-export const onPhone = /Android/i.test(navigator.userAgent);
 
 const RECORDING_NORMALLY: CaptureStatus = { paused: false, lowStorage: null };
 
