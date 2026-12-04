@@ -18,6 +18,8 @@ class LiveState {
   waiting = $state(0);
   /** The microphone's level in dBFS while the phone records; null until the first reading. */
   level = $state<number | null>(null);
+  /** Why the phone records with its own microphones instead of the chosen headset mic, while it records. */
+  inputNotice = $state<string | null>(null);
   /** Why Start will ask for permissions, until the microphone is allowed (phone only). */
   permissionReason = $state<string | null>(null);
   /** The last word from screenshot capture. It can arrive before the Meeting it is about is shown here. */
@@ -37,6 +39,8 @@ class LiveState {
       await listen<number>(EVENTS.inputLevel, (e) => {
         if (this.recording) this.level = e.payload;
       });
+      // Can arrive before the Meeting it is about is shown, so it is cleared on Start and Stop rather than by `show`.
+      await listen<string>(EVENTS.captureNotice, (e) => (this.inputNotice = e.payload));
       this.permissionReason = await api.recordingPermissionReason().catch(() => null);
     }
     const current = await api.activeMeeting();
@@ -46,6 +50,7 @@ class LiveState {
   async start() {
     this.busy = true;
     this.error = null;
+    this.inputNotice = null;
     try {
       await api.startRecording();
     } catch (e) {
@@ -94,6 +99,7 @@ class LiveState {
     } else {
       this.recording = false;
       this.level = null;
+      this.inputNotice = null;
       if (this.meeting) this.notice = "Stopped. Transcribing the last Chunks…";
     }
   }

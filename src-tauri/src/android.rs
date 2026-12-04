@@ -17,6 +17,8 @@ use tauri::{AppHandle, Manager, Wry};
 use tiro_core::keyfile::KeyError;
 use tiro_core::platform::{CachedSecrets, DataFolder, Platform, SecretStore};
 
+use crate::phone_mic::{CaptureEvent, InputDevice};
+
 /// Where Settings says the key is kept.
 const KEY_LOCATION: &str = "Tiro's app storage, encrypted with a key held in the Android Keystore";
 
@@ -95,6 +97,20 @@ struct Capture {
     fd: i32,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartCapture {
+    /// The chosen headset mic's key; `None` records with the phone's own microphones.
+    device: Option<String>,
+    /// Where the service reports what happens while it records.
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct InputDevices {
+    devices: Vec<InputDevice>,
+}
+
 #[derive(Deserialize)]
 struct CaptureProblem {
     #[serde(default)]
@@ -123,12 +139,36 @@ pub async fn ensure_recording_permissions(app: &AppHandle) -> Result<(), String>
     kotlin.run_mobile_plugin_async::<serde_json::Value>("ensureRecordingPermissions", ()).await.map(drop).map_err(|e| e.to_string())
 }
 
+/// The connected headset mics, wired, Bluetooth or USB, that can record the Room Track instead of the phone's own.
+pub fn list_input_devices(app: &AppHandle) -> Result<Vec<InputDevice>, String> {
+    let listed: InputDevices = app.state::<Kotlin>().0.run_mobile_plugin("listInputDevices", ()).map_err(|e| e.to_string())?;
+    Ok(listed.devices)
+}
+
 /// Starts the `microphone` foreground service, and returns the room audio it records: raw 16 kHz mono s16le, until
-/// [`stop_capture`] or the notification's Stop ends it.
-pub fn start_capture(app: &AppHandle) -> Result<std::fs::File, String> {
+/// [`stop_capture`] or the notification's Stop ends it. It records from `device`, the chosen headset mic, while that
+/// is connected, and from the phone's microphones otherwise; `on_event` hears when it falls back.
+pub fn start_capture(
+    app: &AppHandle,
+    device: Option<&str>,
+    on_event: impl Fn(CaptureEvent) + Send + Sync + 'static,
+) -> Result<std::fs::File, String> {
     use std::os::fd::FromRawFd;
+    use tauri::ipc::{Channel, InvokeResponseBody};
+    let on_event = Channel::new(move |body| {
+        let parsed = match body {
+            InvokeResponseBody::Json(json) => serde_json::from_str::<CaptureEvent>(&json).map_err(|e| e.to_string()),
+            InvokeResponseBody::Raw(_) => Err("raw bytes".to_owned()),
+        };
+        match parsed {
+            Ok(event) => on_event(event),
+            Err(e) => tracing::warn!("ignoring an unreadable event from the recording service: {e}"),
+        }
+        Ok(())
+    });
+    let start = StartCapture { device: device.map(str::to_owned), on_event };
     let capture: Capture =
-        app.state::<Kotlin>().0.run_mobile_plugin("startCapture", ()).map_err(|e| format!("could not start recording: {e}"))?;
+        app.state::<Kotlin>().0.run_mobile_plugin("startCapture", start).map_err(|e| format!("could not start recording: {e}"))?;
     // SAFETY: the Kotlin side detached this pipe's read end and handed it over; nothing else owns it.
     Ok(unsafe { std::fs::File::from_raw_fd(capture.fd) })
 }

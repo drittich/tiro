@@ -5,6 +5,7 @@ mod commands;
 mod embedding;
 mod jobs;
 mod notes;
+mod phone_mic;
 mod platform;
 mod recorder;
 mod screenshot_protocol;
@@ -219,6 +220,10 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::list_microphones,
         commands::save_summary_settings,
         commands::set_keep_recordings,
+        #[cfg(target_os = "android")]
+        commands::list_input_devices,
+        #[cfg(target_os = "android")]
+        commands::set_phone_mic,
         #[cfg(target_os = "linux")]
         commands::set_autostart,
         #[cfg(target_os = "linux")]

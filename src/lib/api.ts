@@ -275,6 +275,8 @@ export interface SettingsView {
   localModel: LocalModelId;
   /** PipeWire node name; null follows the system default input. */
   mic: string | null;
+  /** The phone's headset mic for the Room Track, as `InputDevice.key`; null records with the phone's microphones. */
+  phoneMic: string | null;
   summaryModel: string;
   /** The model Passages and queries are embedded with for meaning search; blank turns it off. */
   embeddingModel: string;
@@ -324,6 +326,8 @@ export interface Applicable {
   removeKey: boolean;
   /** "Keep recordings"; only the phone offers it so far. */
   keepRecordings: boolean;
+  /** Choosing a headset mic for the Room Track; the phone's. */
+  phoneMic: boolean;
 }
 
 /** Matches `UpdateStatus` in src-tauri/src/updates.rs. */
@@ -347,6 +351,13 @@ export type Appearance = Pick<SettingsView, "textFont" | "textSize" | "notesFont
 export interface Microphone {
   name: string;
   description: string;
+}
+
+/** A headset mic connected to the phone. Matches `InputDevice` in src-tauri/src/phone_mic.rs. */
+export interface InputDevice {
+  /** Its kind and product name (`bluetooth:Jabra Evolve2`), saved as `phoneMic`. */
+  key: string;
+  name: string;
 }
 
 export const api = {
@@ -383,6 +394,10 @@ export const api = {
   setAutostart: (enabled: boolean) => invoke<SettingsView>("set_autostart", { enabled }),
   setMeetingScreenshots: (enabled: boolean) => invoke<SettingsView>("set_meeting_screenshots", { enabled }),
   setKeepRecordings: (keep: boolean) => invoke<SettingsView>("set_keep_recordings", { keep }),
+  /** The headset mics connected to the phone (phone only). */
+  listInputDevices: () => invoke<InputDevice[]>("list_input_devices"),
+  /** Chooses the phone's mic for Meetings recorded from now on; null is the phone's own microphones. */
+  setPhoneMic: (mic: string | null) => invoke<SettingsView>("set_phone_mic", { mic }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   /** Off stops all requests to GitHub; on checks now. */
   setCheckForUpdates: (enabled: boolean) => invoke<SettingsView>("set_check_for_updates", { enabled }),
@@ -457,6 +472,8 @@ export const EVENTS = {
   localModels: "local-models",
   /** Payload: the microphone's level in dBFS, a few times a second while the phone records. */
   inputLevel: "input-level",
+  /** Payload: why the phone is recording with its own microphones rather than the chosen headset mic. */
+  captureNotice: "capture-notice",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */

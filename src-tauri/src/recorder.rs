@@ -76,6 +76,10 @@ pub const ACTIVE_MEETING_EVENT: &str = "active-meeting";
 /// src/lib/api.ts.
 #[cfg(target_os = "android")]
 pub const INPUT_LEVEL_EVENT: &str = "input-level";
+/// Why the phone records with its own microphones rather than the chosen headset mic. Matches
+/// `EVENTS.captureNotice` in src/lib/api.ts.
+#[cfg(target_os = "android")]
+pub const CAPTURE_NOTICE_EVENT: &str = "capture-notice";
 
 /// The app name in the default title of a Meeting recorded without a Detection prompt.
 #[cfg(target_os = "linux")]
@@ -242,7 +246,12 @@ pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
     if let Some(refused) = refusal(&active) {
         return Err(refused);
     }
-    let room = android::start_capture(app)?;
+    let handle = app.clone();
+    let room = android::start_capture(app, settings.phone_mic.as_deref(), move |event| {
+        let notice = event.notice();
+        tracing::info!("{notice}");
+        let _ = handle.emit(CAPTURE_NOTICE_EVENT, notice);
+    })?;
     let handle = app.clone();
     let room = LevelMeter::new(room, LEVEL_WINDOW, move |db| {
         let _ = handle.emit(INPUT_LEVEL_EVENT, db);

@@ -299,6 +299,23 @@ pub fn set_meeting_screenshots(enabled: bool) -> Result<SettingsView, String> {
     Ok(get_settings())
 }
 
+/// The headset mics connected to the phone, which can record the Room Track instead of its own microphones.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn list_input_devices(app: AppHandle) -> Result<Vec<crate::phone_mic::InputDevice>, String> {
+    crate::android::list_input_devices(&app)
+}
+
+/// Chooses the phone's microphone for Meetings recorded from now on: a headset mic's key, or `None` for the phone's
+/// own microphones.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn set_phone_mic(mic: Option<String>) -> Result<SettingsView, String> {
+    let phone_mic = mic.filter(|m| !m.is_empty());
+    settings::save(&Settings { phone_mic, ..settings::load() }).map_err(|e| format!("could not save settings: {e}"))?;
+    Ok(get_settings())
+}
+
 /// Turns "keep recordings" on or off, for Meetings recorded from now on.
 #[tauri::command]
 pub fn set_keep_recordings(keep: bool) -> Result<SettingsView, String> {
