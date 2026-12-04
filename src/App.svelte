@@ -5,13 +5,15 @@
   import { api, EVENTS, type Place } from "./lib/api";
   import { applyAppearance } from "./lib/appearance";
   import { flushAllNotes } from "./lib/NotesEditor.svelte";
+  import { layout } from "./lib/layout.svelte";
   import { live } from "./lib/live.svelte";
   import AskView from "./lib/AskView.svelte";
   import LiveView from "./lib/LiveView.svelte";
   import MeetingsView from "./lib/MeetingsView.svelte";
   import SettingsView from "./lib/SettingsView.svelte";
 
-  type View = "live" | "meetings" | "ask" | "settings";
+  /** "search" is the phone's Search tab; the desktop searches in the Meetings view. */
+  type View = "live" | "meetings" | "search" | "ask" | "settings";
 
   // A recording already running at startup brings the Live view forward (see the effect below).
   let view = $state<View>("meetings");
@@ -22,7 +24,7 @@
   let fromAsk = $state(false);
   /** A question for the Ask view to start a new conversation with: the search box's text. */
   let question = $state<string | null>(null);
-  /** Bumped to show the Meetings list again, even while a Meeting is open in it. */
+  /** Bumped by each move to a view, to show the Meetings list or search again even while a Meeting is open in it. */
   let listKey = $state(0);
   let version = $state("");
 
@@ -33,8 +35,17 @@
     view = "meetings";
   }
 
+  /** The phone's Search tab shows Search or Ask, whichever was last used. */
+  let searchMode = $state<"search" | "ask">("search");
+
+  /** The phone's tab for what is shown: a Meeting opened from Ask stays under Search. */
+  const tab = $derived(view === "ask" || view === "search" || (view === "meetings" && fromAsk) ? "search" : view);
+
   function go(to: View) {
-    if (to === "meetings") listKey++;
+    if (to === "search" || to === "ask") searchMode = to;
+    // Search is in the Meetings view on the desktop, and in the Search tab on the phone.
+    if (to === "search" && !layout.phone) to = "meetings";
+    listKey++;
     openId = null;
     openAt = null;
     fromAsk = false;
@@ -68,6 +79,74 @@
   });
 </script>
 
+{#if layout.phone}
+  <div class="phone">
+    <main>
+      {@render views()}
+    </main>
+    <nav class="tabs" aria-label="Main">
+      <button class="tab" class:active={tab === "live"} aria-current={tab === "live" ? "page" : undefined} onclick={() => go("live")}>
+        <span class="pill">
+          {#if live.recording}
+            <span class="dot pulse" aria-hidden="true"></span>
+          {:else}
+            <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" stroke="currentColor" stroke-width="1.4" fill="none" />
+              <path d="M3 8a5 5 0 0010 0M8 13v2" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" />
+            </svg>
+          {/if}
+        </span>
+        <span class="tab-label">{live.recording ? "Recording" : "Live"}</span>
+      </button>
+      <button
+        class="tab"
+        class:active={tab === "meetings"}
+        aria-current={tab === "meetings" ? "page" : undefined}
+        onclick={() => go("meetings")}
+      >
+        <span class="pill">
+          <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 3.5h10M3 8h10M3 12.5h6" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="tab-label">Meetings</span>
+      </button>
+      <button
+        class="tab"
+        class:active={tab === "search"}
+        aria-current={tab === "search" ? "page" : undefined}
+        onclick={() => go(searchMode)}
+      >
+        <span class="pill">
+          <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4" fill="none" />
+            <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="tab-label">Search</span>
+      </button>
+      <button
+        class="tab"
+        class:active={tab === "settings"}
+        aria-current={tab === "settings" ? "page" : undefined}
+        onclick={() => go("settings")}
+      >
+        <span class="pill">
+          <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4" fill="none" />
+            <path
+              d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+          </svg>
+        </span>
+        <span class="tab-label">Settings</span>
+      </button>
+    </nav>
+  </div>
+{:else}
 <div class="app">
   <nav aria-label="Main">
     <div class="brand">
@@ -152,25 +231,33 @@
     {#if version}<div class="version">Tiro v{version}</div>{/if}
   </nav>
   <main>
-    {#if view === "live"}
-      <LiveView onopen={openMeeting} onback={() => go("meetings")} />
-    {:else if view === "meetings"}
-      {#key listKey}
-        <MeetingsView
-          {openId}
-          {openAt}
-          onlive={() => go("live")}
-          onask={ask}
-          onreturn={fromAsk ? () => go("ask") : undefined}
-        />
-      {/key}
-    {:else if view === "ask"}
-      <AskView initial={question} onstarted={() => (question = null)} onopen={openMeeting} />
-    {:else}
-      <SettingsView />
-    {/if}
+    {@render views()}
   </main>
 </div>
+{/if}
+
+{#snippet views()}
+  {#if view === "live"}
+    <LiveView onopen={openMeeting} onback={() => go("meetings")} />
+  {:else if view === "meetings" || view === "search"}
+    {#key listKey}
+      <MeetingsView
+        mode={view === "search" ? "search" : layout.phone ? "list" : "all"}
+        {openId}
+        {openAt}
+        onlive={() => go("live")}
+        onask={ask}
+        onreturn={fromAsk ? () => go("ask") : undefined}
+        onswitch={() => go("ask")}
+        onsearch={() => go("search")}
+      />
+    {/key}
+  {:else if view === "ask"}
+    <AskView initial={question} onstarted={() => (question = null)} onopen={openMeeting} onswitch={() => go("search")} />
+  {:else}
+    <SettingsView />
+  {/if}
+{/snippet}
 
 <style>
   .app {
@@ -294,6 +381,66 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
+  }
+  /*
+   * The phone: the view over a bottom tab bar. Tiro is drawn edge to edge, so the view keeps clear of the status bar
+   * and the tab bar's own padding keeps its buttons above the navigation bar while its colour runs under it.
+   */
+  .phone {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  .tabs {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    margin: 0 calc(-1 * env(safe-area-inset-right)) 0 calc(-1 * env(safe-area-inset-left));
+    padding: 0.43rem env(safe-area-inset-right) calc(0.43rem + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+    border-top: 1px solid var(--border);
+    background: var(--nav-bg);
+  }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.21rem;
+    min-height: 3.86rem;
+    padding: 0.29rem 0 0.21rem;
+    border: none;
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 0.79rem;
+    font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tab:hover:not(:disabled) {
+    background: none;
+  }
+  /* The current tab's icon sits on a raised pill, as the sidebar's current item does. */
+  .pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 4rem;
+    height: 2.29rem;
+    border-radius: 999px;
+    transition: background-color 0.15s;
+  }
+  .tab.active {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .tab.active .pill {
+    background: var(--nav-active);
+    box-shadow: 0 1px 2px rgb(28 27 25 / 0.08);
+  }
+  .tab .dot {
+    width: 0.79rem;
+    height: 0.79rem;
   }
   /* Narrow windows: an icon rail, the names left to the tooltips and accessible labels. */
   @media (max-width: 720px) {

@@ -22,13 +22,18 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { api, CITE_CLOSE, CITE_OPEN, sourceLabel, type Place } from "./api";
+  import { layout } from "./layout.svelte";
   import { escape, renderMarkdown } from "./markdown";
+  import SearchSwitch from "./SearchSwitch.svelte";
 
   let {
     initial = null,
     onstarted,
     onopen,
+    onswitch,
   }: {
+    /** The phone's Search tab: switches to Search. */
+    onswitch?: () => void;
     /** A question to start a new conversation with, as from the search box's Ask button. */
     initial?: string | null;
     /** `initial` has been asked. */
@@ -91,14 +96,19 @@
       exchange.error = String(e);
     }
     void scrollDown();
-    box?.focus();
+    focusBox();
   }
 
   async function newConversation() {
     await api.newConversation();
     exchanges = [];
     draft = "";
-    box?.focus();
+    focusBox();
+  }
+
+  /** Ready for the next question; not on the phone, where the keyboard it brings up would cover the answer. */
+  function focusBox() {
+    if (!layout.phone) box?.focus();
   }
 
   /** Asks a failed question again, in its place. */
@@ -124,14 +134,20 @@
     }
     onstarted?.();
     void scrollDown();
-    box?.focus();
+    focusBox();
   });
 </script>
 
-<section class="ask">
+<section class="ask" class:phone={layout.phone}>
   <header>
-    <h1>Ask</h1>
-    <button class="link" onclick={newConversation} disabled={busy || exchanges.length === 0}>New conversation</button>
+    {#if layout.phone}
+      <SearchSwitch current="ask" {onswitch} />
+    {:else}
+      <h1>Ask</h1>
+    {/if}
+    <button class="link" onclick={newConversation} disabled={busy || exchanges.length === 0}>
+      {layout.phone ? "New" : "New conversation"}
+    </button>
   </header>
 
   <div class="scroll" bind:this={scroller}>
@@ -198,6 +214,7 @@
       aria-label="Question"
       placeholder={exchanges.length ? "Ask a follow-up…" : "Ask about your Meetings…"}
       disabled={!!off}
+      enterkeyhint="send"
       onkeydown={onKey}
     ></textarea>
     <button class="primary" type="submit" disabled={!!off || busy || !draft.trim()} title={off ?? undefined}>Ask</button>
@@ -351,5 +368,41 @@
       padding-left: 1.14rem;
       padding-right: 1.14rem;
     }
+  }
+  /* The phone (layout.svelte.ts): the Search/Ask switch heads the view, and citations are big enough for a finger. */
+  .phone header {
+    padding: 1.14rem 1rem 0.86rem;
+  }
+  .phone header > :global(.switch) {
+    flex: 1;
+  }
+  .phone header .link {
+    min-height: 2.86rem;
+  }
+  .phone .scroll {
+    padding: 1.14rem 1rem;
+  }
+  .phone .page {
+    gap: 1.43rem;
+  }
+  .phone .question {
+    max-width: 90%;
+  }
+  .phone .answer :global(button.cite) {
+    min-width: 1.71rem;
+    height: 1.57rem;
+    font-size: 0.86rem;
+  }
+  .phone .source {
+    min-height: 2.86rem;
+    padding: 0.57rem;
+    font-size: 0.93rem;
+  }
+  .phone .composer {
+    padding: 0.71rem 1rem;
+  }
+  .phone .composer button {
+    height: 3.14rem;
+    padding: 0 1.14rem;
   }
 </style>

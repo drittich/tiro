@@ -148,7 +148,10 @@ Silence is skipped with the bundled [Silero VAD](https://github.com/snakers4/sil
 npm install
 npm run tauri dev
 cargo test
+npm test
 ```
+
+Below 480 px wide (narrower than the desktop window can be), and always on Android, the UI switches to the phone layout (`src/lib/layout.svelte.ts`).
 
 ### Versions
 
