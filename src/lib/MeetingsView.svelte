@@ -31,6 +31,7 @@
   import MeetingDetail from "./MeetingDetail.svelte";
   import { canDelete, meetingLength, trackJob, type Job } from "./meetings";
   import SearchSwitch from "./SearchSwitch.svelte";
+  import { backStack } from "./androidBack";
 
   let {
     mode = "all",
@@ -65,6 +66,18 @@
 
   let meetings = $state<MeetingListing[]>([]);
   let selected = $state<Meeting | null>(null);
+
+  /** Back from the open Meeting: to where it was opened from (e.g. the Ask view), or to the list or search. */
+  function leaveMeeting() {
+    if (onreturn && selected?.id === openId) onreturn();
+    else selected = null;
+  }
+
+  // Android's Back leaves the open Meeting, as its back button does.
+  const meetingOpen = $derived(selected !== null);
+  $effect(() => {
+    if (meetingOpen) return backStack.push(leaveMeeting);
+  });
   /** Where to open `selected`: the Passage of the search result it was opened from. */
   let openAt = $state<Place | null>(null);
   /** What the search found, and for which query; null while the box is empty. */
@@ -674,10 +687,7 @@
     at={openAt}
     onchange={changed}
     ondelete={remove}
-    onback={() => {
-      if (onreturn && selected?.id === openId) onreturn();
-      else selected = null;
-    }}
+    onback={leaveMeeting}
     ontag={filterBy}
     onscreenshots={refresh}
   />

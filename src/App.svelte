@@ -3,6 +3,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { api, EVENTS, type Place } from "./lib/api";
+  import { backStack } from "./lib/androidBack";
   import { applyAppearance } from "./lib/appearance";
   import { flushAllNotes } from "./lib/NotesEditor.svelte";
   import { layout } from "./lib/layout.svelte";
@@ -71,6 +72,11 @@
       void unlisten.then((f) => f());
       void unlistenFlush.then((f) => f());
     };
+  });
+
+  // On the phone, Android's Back from another tab goes to Meetings, and from Meetings leaves Tiro.
+  $effect(() => {
+    if (layout.phone && view !== "meetings") return backStack.push(() => go("meetings"));
   });
 
   // A recording started from the tray brings the Live view forward.
