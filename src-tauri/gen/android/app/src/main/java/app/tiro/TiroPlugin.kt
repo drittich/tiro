@@ -16,6 +16,7 @@ import android.webkit.WebView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
@@ -36,6 +37,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -223,6 +225,7 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     resumed = state?.isAtLeast(Lifecycle.State.RESUMED) == true
     stopped = state?.isAtLeast(Lifecycle.State.STARTED) != true
     noteTileStart(activity.intent, hidden = true)
+    Thread { pruneExports() }.start()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -244,7 +247,8 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun noteTileStart(intent: Intent?, hidden: Boolean) {
-    if (intent?.action != RecordingTile.ACTION_START) return
+    // Any app can send the exported MainActivity this action; only Tiro's own tile reaches it through the alias.
+    if (intent == null || !RecordingTile.isStart(intent)) return
     // So the activity, if recreated, doesn't start a second Meeting.
     intent.action = Intent.ACTION_MAIN
     tileStart = true
@@ -296,13 +300,14 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
 
   /**
    * Opens the share sheet with a Markdown export as a `.md` file in the cache's `exports/`, the one folder the
-   * FileProvider serves. Earlier exports are left there for apps that read them late; the cache is the OS's to clear.
+   * FileProvider serves. Earlier exports stay there a day, for apps that read them late ([pruneExports]).
    */
   @Command
   fun shareMarkdown(invoke: Invoke) {
     try {
       val export = invoke.parseArgs(MarkdownFile::class.java)
-      val file = File(File(activity.cacheDir, "exports").apply { mkdirs() }, export.name)
+      pruneExports()
+      val file = File(exportsDir().apply { mkdirs() }, export.name)
       file.writeText(export.text)
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
       val send = Intent(Intent.ACTION_SEND).apply {
@@ -354,8 +359,22 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
       if (cursor.moveToFirst()) cursor.getString(0) else null
     }
 
+  private fun exportsDir() = File(activity.cacheDir, "exports")
+
+  /**
+   * Deletes shared exports older than a day, at app start and before each share: by then the receiving app has read
+   * its copy, and the file is a Meeting in plain text.
+   */
+  private fun pruneExports() {
+    val cutoff = System.currentTimeMillis() - EXPORT_LIFETIME_MS
+    exportsDir().listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach {
+      if (!it.delete()) Log.w("Tiro", "could not delete the old export ${it.name}")
+    }
+  }
+
   private companion object {
     const val MARKDOWN = "text/markdown"
+    const val EXPORT_LIFETIME_MS = 24 * 60 * 60 * 1000L
   }
 }
 
@@ -376,12 +395,19 @@ class KeyVault(context: Context) {
       cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, decode(iv)))
       String(cipher.doFinal(decode(sealed)), Charsets.UTF_8)
     } catch (e: Exception) {
-      // The Keystore key was replaced or invalidated: the ciphertext can never be read again, so forget it.
+      if (!unreadableForever(e)) throw e
       Log.w("Tiro", "the stored key can't be decrypted, so it is forgotten: $e")
       remove()
       null
     }
   }
+
+  /**
+   * Whether decrypting failed because the ciphertext can never be read again: the Keystore key was invalidated, or
+   * replaced so the tag no longer matches. Anything else, such as a busy Keystore, may pass, so the stored key is
+   * kept and the error goes to the caller.
+   */
+  private fun unreadableForever(e: Exception) = e is KeyPermanentlyInvalidatedException || e is AEADBadTagException
 
   fun write(plain: String) {
     val cipher = Cipher.getInstance(TRANSFORMATION)
