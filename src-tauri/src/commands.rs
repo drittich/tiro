@@ -13,7 +13,7 @@ use tiro_core::retry::RetryReport;
 use tiro_core::search::{self, IndexProgress, Meaning, SearchResults};
 use tiro_core::spend::{self, MeetingSpend, SpendSummary};
 use tiro_core::store::{Meeting, MeetingStatus};
-use tiro_core::summary::{Summary, TWO_TRACK_PROMPT_TEMPLATE};
+use tiro_core::summary::Summary;
 use tiro_core::transcript::{self, Segment};
 use serde::Serialize;
 use tauri::ipc::{Channel, Response};
@@ -234,7 +234,7 @@ pub fn get_settings() -> SettingsView {
         settings: settings::load(),
         key_path: crate::platform::get().secrets.location(),
         key_problem,
-        default_summary_prompt: TWO_TRACK_PROMPT_TEMPLATE,
+        default_summary_prompt: Applicable::HERE.default_summary_prompt(),
         #[cfg(target_os = "linux")]
         autostart: autostart::is_enabled(&default_autostart_path()),
         // The phone has no login autostart.
@@ -299,8 +299,7 @@ pub fn save_summary_settings(
     if summary_model.is_empty() {
         return Err("Choose a summary model.".into());
     }
-    let prompt = summary_prompt.trim();
-    let summary_prompt = (!prompt.is_empty() && prompt != TWO_TRACK_PROMPT_TEMPLATE.trim()).then(|| summary_prompt.clone());
+    let summary_prompt = Applicable::HERE.custom_summary_prompt(&summary_prompt);
     let previous = settings::load();
     let embedding_model = embedding_model.trim().to_owned();
     let model_changed = embedding_model != previous.embedding_model;

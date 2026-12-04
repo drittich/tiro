@@ -8,7 +8,7 @@ use tiro_core::export::ScreenshotsMode;
 use tiro_core::local::models::LocalModel;
 use tiro_core::openrouter::DEFAULT_STT_MODEL;
 use tiro_core::pipeline::PipelineConfig;
-use tiro_core::summary::{SummarySettings, DEFAULT_SUMMARY_MODEL};
+use tiro_core::summary::{SummarySettings, DEFAULT_SUMMARY_MODEL, ROOM_PROMPT_TEMPLATE, TWO_TRACK_PROMPT_TEMPLATE};
 use tiro_core::update::Version;
 use tiro_core::xdg::{self, home};
 use serde::{Deserialize, Serialize};
@@ -129,6 +129,19 @@ impl Applicable {
     };
     /// This build's.
     pub const HERE: Self = if cfg!(target_os = "android") { Self::PHONE } else { Self::DESKTOP };
+
+    /// The built-in summary prompt template Settings shows and resets to: the two-Track one on the desktop, and
+    /// the Room one on the phone, whose Meetings are Room-only (ADR-0008).
+    pub fn default_summary_prompt(self) -> &'static str {
+        if self.desktop_recording { TWO_TRACK_PROMPT_TEMPLATE } else { ROOM_PROMPT_TEMPLATE }
+    }
+
+    /// The prompt template to save from Settings: `None`, following the built-in one, when `prompt` is blank or
+    /// unchanged from [`Self::default_summary_prompt`].
+    pub fn custom_summary_prompt(self, prompt: &str) -> Option<String> {
+        let trimmed = prompt.trim();
+        (!trimmed.is_empty() && trimmed != self.default_summary_prompt().trim()).then(|| prompt.to_owned())
+    }
 }
 
 pub const DEFAULT_TEXT_FONT: &str = "Inter";
@@ -438,6 +451,28 @@ mod tests {
     fn the_desktop_microphone_is_unchanged_by_the_phones_choice() {
         let saved = Settings { mic: Some("alsa_input.usb-Rode".into()), phone_mic: Some("wired:Lapel".into()), ..Settings::default() };
         assert_eq!(saved.in_effect(Applicable::DESKTOP).mic.as_deref(), Some("alsa_input.usb-Rode"));
+    }
+
+    #[test]
+    fn the_desktop_offers_the_two_track_prompt_and_the_phone_the_room_one() {
+        assert_eq!(Applicable::DESKTOP.default_summary_prompt(), TWO_TRACK_PROMPT_TEMPLATE);
+        assert_eq!(Applicable::PHONE.default_summary_prompt(), ROOM_PROMPT_TEMPLATE);
+    }
+
+    #[test]
+    fn saving_the_unchanged_default_prompt_follows_the_built_in_one() {
+        assert_eq!(Applicable::PHONE.custom_summary_prompt(&format!("{ROOM_PROMPT_TEMPLATE}
+")), None);
+        assert_eq!(Applicable::DESKTOP.custom_summary_prompt(TWO_TRACK_PROMPT_TEMPLATE), None);
+        assert_eq!(Applicable::PHONE.custom_summary_prompt("  "), None);
+    }
+
+    #[test]
+    fn an_edited_prompt_is_saved_as_written() {
+        let edited = "Summarise {{transcript}} in three bullets.";
+        assert_eq!(Applicable::PHONE.custom_summary_prompt(edited).as_deref(), Some(edited));
+        // The other platform's default is someone's choice here, not this one's default.
+        assert_eq!(Applicable::PHONE.custom_summary_prompt(TWO_TRACK_PROMPT_TEMPLATE).as_deref(), Some(TWO_TRACK_PROMPT_TEMPLATE));
     }
 
     #[test]
