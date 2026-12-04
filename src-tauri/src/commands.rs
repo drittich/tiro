@@ -501,6 +501,37 @@ pub fn export_meeting(
     Ok(path.display().to_string())
 }
 
+/// The phone's export, as the desktop renders it without Screenshots: `<title>.md` and its Markdown.
+#[cfg(target_os = "android")]
+fn rendered_export(state: &AppState, meeting_id: &str, summary_only: bool) -> Result<(String, String), String> {
+    let title = meeting(state, meeting_id)?.title;
+    let markdown = export::render_stored(&state.store, meeting_id, &settings::load().display_name, summary_only)
+        .map_err(|e| format!("could not export: {e}"))?;
+    Ok((export::file_name(&title), markdown))
+}
+
+/// Sends the Meeting's Markdown export to another app through Android's share sheet, as a `.md` file.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn share_export(app: AppHandle, state: State<'_, AppState>, meeting_id: String, summary_only: bool) -> Result<(), String> {
+    let (name, markdown) = rendered_export(&state, &meeting_id, summary_only)?;
+    crate::android::share_markdown(&app, &name, &markdown).await
+}
+
+/// Saves the Meeting's Markdown export wherever the user picks in the system "save as" picker; returns the saved
+/// file's name, or `None` when they cancelled.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn save_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    meeting_id: String,
+    summary_only: bool,
+) -> Result<Option<String>, String> {
+    let (name, markdown) = rendered_export(&state, &meeting_id, summary_only)?;
+    crate::android::save_markdown(&app, &name, &markdown).await
+}
+
 /// The local models, their download state and the device each would run on. Lists the GPUs again, so it is off the
 /// UI thread.
 #[cfg(target_os = "linux")]
