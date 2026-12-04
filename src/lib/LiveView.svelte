@@ -16,8 +16,9 @@
 
   const title = $derived(live.meeting?.title ?? "No Meeting yet");
 
-  /** The level meter's fill: -60 dBFS and below is empty, 0 dBFS full. */
-  const levelFill = $derived(live.level === null ? 0 : Math.min(1, Math.max(0, (live.level + 60) / 60)));
+  /** The level meter's fill: -75 dBFS and below is empty, -15 dBFS and above full. The phone's
+   * voice-recognition input is quiet, so speech across a table stays far below 0 dBFS. */
+  const levelFill = $derived(live.level === null ? 0 : Math.min(1, Math.max(0, (live.level + 75) / 60)));
 
   function renameOnEnter(event: KeyboardEvent) {
     if (event.key === "Enter") (event.currentTarget as HTMLInputElement).blur();
@@ -35,7 +36,7 @@
     <h2 class:in-notes={live.meeting !== null} class:phone={onPhone && live.meeting !== null}>{title}</h2>
     {#if live.recording}
       <button class="primary" onclick={() => live.stop()} disabled={live.busy}>
-        <span class="icon stop" aria-hidden="true"></span>Stop &amp; summarize
+        <span class="icon stop" aria-hidden="true"></span>Stop<span class="long">&nbsp;&amp; summarize</span>
       </button>
     {:else}
       <button class="record" onclick={() => live.start()} disabled={live.busy}>
@@ -240,7 +241,7 @@
   }
   /* The title field below the header names the Meeting on the phone. */
   h2.phone {
-    visibility: hidden;
+    display: none;
   }
   .callouts {
     display: flex;
@@ -287,6 +288,10 @@
     /* The Notes pane shows it. */
     h2.in-notes {
       visibility: hidden;
+    }
+    /* "Stop" alone keeps the button on the header's one row beside the Recording chip. */
+    .long {
+      display: none;
     }
   }
   /* Leave the Transcript and Notes room in a short window. */
