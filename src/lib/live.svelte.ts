@@ -1,6 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { api, EVENTS, type JobEvent, type Meeting, type PipelineEvent, type ScreenshotsEvent, type Segment } from "./api";
 
+/** Tiro runs on the phone (Android), which records in-person Meetings as one Room Track. */
+export const onPhone = /Android/i.test(navigator.userAgent);
+
 /** The Meeting shown in the Live view and its Transcript so far. */
 class LiveState {
   meeting = $state<Meeting | null>(null);
@@ -11,6 +14,12 @@ class LiveState {
   busy = $state(false);
   /** The stopped Meeting's Summary is ready to open. */
   summaryReady = $state(false);
+  /** Chunks recorded and not yet transcribed (reported on the phone). */
+  waiting = $state(0);
+  /** The microphone's level in dBFS while the phone records; null until the first reading. */
+  level = $state<number | null>(null);
+  /** Why Start will ask for permissions, until the microphone is allowed (phone only). */
+  permissionReason = $state<string | null>(null);
   /** The last word from screenshot capture. It can arrive before the Meeting it is about is shown here. */
   private screenshots = $state<ScreenshotsEvent | null>(null);
 
@@ -24,6 +33,12 @@ class LiveState {
     await listen<Meeting | null>(EVENTS.activeMeeting, (e) => this.onActiveMeeting(e.payload));
     await listen<JobEvent>(EVENTS.job, (e) => this.onJob(e.payload));
     await listen<ScreenshotsEvent>(EVENTS.screenshots, (e) => (this.screenshots = e.payload));
+    if (onPhone) {
+      await listen<number>(EVENTS.inputLevel, (e) => {
+        if (this.recording) this.level = e.payload;
+      });
+      this.permissionReason = await api.recordingPermissionReason().catch(() => null);
+    }
     const current = await api.activeMeeting();
     if (current) await this.show(current, true);
   }
@@ -37,6 +52,19 @@ class LiveState {
       this.error = String(e);
     } finally {
       this.busy = false;
+      if (onPhone) this.permissionReason = await api.recordingPermissionReason().catch(() => null);
+    }
+  }
+
+  /** Renames the Meeting shown, so its Summary keeps the name. Blank keeps the current title. */
+  async rename(title: string) {
+    const meeting = this.meeting;
+    if (!meeting || !title.trim() || title.trim() === meeting.title) return;
+    try {
+      const renamed = await api.setTitle(meeting.id, title);
+      if (this.meeting?.id === renamed.id) this.meeting = renamed;
+    } catch (e) {
+      this.error = String(e);
     }
   }
 
@@ -54,6 +82,8 @@ class LiveState {
     this.recording = recording;
     this.notice = null;
     this.summaryReady = false;
+    this.waiting = 0;
+    this.level = null;
     this.segments = await api.transcript(meeting.id);
   }
 
@@ -63,6 +93,7 @@ class LiveState {
       await this.show(meeting, true);
     } else {
       this.recording = false;
+      this.level = null;
       if (this.meeting) this.notice = "Stopped. Transcribing the last Chunks…";
     }
   }
@@ -79,6 +110,9 @@ class LiveState {
         break;
       case "error":
         this.error = event.message;
+        break;
+      case "waiting":
+        this.waiting = event.chunks;
         break;
       case "finished":
         this.notice = this.recording ? null : "Transcript complete.";
@@ -102,6 +136,8 @@ class LiveState {
         this.notice = "Transcript complete. Summarizing…";
         break;
       case "summarized":
+        // The Summary's title replaces the default one.
+        if (this.meeting) this.meeting = { ...this.meeting, title: event.title };
         this.notice = "Summary ready.";
         this.summaryReady = true;
         break;

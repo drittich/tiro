@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { live } from "./live.svelte";
+  import { live, onPhone } from "./live.svelte";
   import NotesEditor from "./NotesEditor.svelte";
   import NotesSplit from "./NotesSplit.svelte";
   import TranscriptView from "./TranscriptView.svelte";
@@ -15,6 +15,13 @@
   } = $props();
 
   const title = $derived(live.meeting?.title ?? "No Meeting yet");
+
+  /** The level meter's fill: -60 dBFS and below is empty, 0 dBFS full. */
+  const levelFill = $derived(live.level === null ? 0 : Math.min(1, Math.max(0, (live.level + 60) / 60)));
+
+  function renameOnEnter(event: KeyboardEvent) {
+    if (event.key === "Enter") (event.currentTarget as HTMLInputElement).blur();
+  }
 </script>
 
 <section class="live">
@@ -25,7 +32,7 @@
       </svg>
     </button>
     {#if live.recording}<span class="chip rec">Recording</span>{/if}
-    <h2 class:in-notes={live.meeting !== null}>{title}</h2>
+    <h2 class:in-notes={live.meeting !== null} class:phone={onPhone && live.meeting !== null}>{title}</h2>
     {#if live.recording}
       <button class="primary" onclick={() => live.stop()} disabled={live.busy}>
         <span class="icon stop" aria-hidden="true"></span>Stop &amp; summarize
@@ -36,6 +43,34 @@
       </button>
     {/if}
   </header>
+
+  {#if onPhone && live.meeting}
+    <div class="phone-status">
+      <label class="rename">
+        <span class="visually-hidden">Meeting title</span>
+        <input
+          value={live.meeting.title}
+          aria-label="Meeting title"
+          enterkeyhint="done"
+          autocomplete="off"
+          onchange={(e) => live.rename(e.currentTarget.value)}
+          onkeydown={renameOnEnter}
+        />
+      </label>
+      {#if live.recording}
+        <div class="gauges">
+          <span class="meter" role="meter" aria-label="Input level" aria-valuemin={-60} aria-valuemax={0} aria-valuenow={live.level ?? -60}>
+            <span class="fill" style:width="{levelFill * 100}%"></span>
+          </span>
+          <span class="waiting">{live.waiting === 1 ? "1 Chunk waiting" : `${live.waiting} Chunks waiting`}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if onPhone && !live.recording && live.permissionReason}
+    <p class="reason">{live.permissionReason}</p>
+  {/if}
 
   {#if live.error || (live.recording && live.screenshotsProblem) || live.notice}
     <div class="callouts">
@@ -151,6 +186,61 @@
   }
   .icon.start {
     border-radius: 50%;
+  }
+  .phone-status {
+    display: flex;
+    flex-direction: column;
+    gap: 0.57rem;
+    padding: 0.57rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .rename input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .gauges {
+    display: flex;
+    align-items: center;
+    gap: 0.86rem;
+  }
+  .meter {
+    flex: 1;
+    height: 0.57rem;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .meter .fill {
+    display: block;
+    height: 100%;
+    background: var(--rec-dot);
+    transition: width 0.15s linear;
+  }
+  .waiting {
+    flex: none;
+    font-size: 0.86rem;
+    color: var(--fg-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .reason {
+    margin: 0;
+    padding: 0.57rem 1rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.86rem;
+    color: var(--fg-2);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The title field below the header names the Meeting on the phone. */
+  h2.phone {
+    visibility: hidden;
   }
   .callouts {
     display: flex;

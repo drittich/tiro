@@ -3,7 +3,6 @@
 //! summarized but never tagged.
 
 use tiro_core::openrouter::{OpenRouterSummarizer, DEFAULT_BASE_URL};
-use tiro_core::pipeline::PipelineConfig;
 use tiro_core::retry::{retry_failed_chunks, RetryReport};
 use tiro_core::store::MeetingStatus;
 use tiro_core::summary::{summarize_meeting, Summary};
@@ -12,7 +11,6 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::recorder::AppState;
-use crate::recorder::SAMPLE_RATE;
 use crate::{notes, settings, transcription};
 
 pub const JOB_EVENT: &str = "meeting-job";
@@ -154,10 +152,11 @@ async fn summarize(app: &AppHandle, meeting_id: &str) -> Result<Summary, String>
 async fn retry(app: &AppHandle, meeting_id: &str) -> Result<RetryReport, String> {
     let id = meeting_id.to_owned();
     // Whichever transcriber is selected now, Cloud or Local, not the one the Meeting was recorded with.
-    let transcriber = transcription::transcriber(&settings::load())?;
+    let settings = settings::load();
+    let transcriber = transcription::transcriber(&settings)?;
     let _ = app.emit(JOB_EVENT, JobEvent::Retrying { meeting_id: id.clone() });
     let store = app.state::<AppState>().store.clone();
-    let config = PipelineConfig { sample_rate: SAMPLE_RATE, ..PipelineConfig::default() };
+    let config = settings.pipeline();
     let spend = app.state::<AppState>().spend.clone();
     let report = retry_failed_chunks(&store, meeting_id, transcriber.as_ref(), &config, &spend).await;
     let _ = app.emit(JOB_EVENT, JobEvent::Retried { meeting_id: id, report: report.clone() });

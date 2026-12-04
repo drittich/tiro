@@ -2,6 +2,9 @@
 //! Kotlin side (`TiroPlugin`), encrypted with an AES key that never leaves the Android Keystore. The plain key is
 //! handed to Rust in memory and held there; it is never written to a plain file. Tested by hand (the phone's manual
 //! checklist).
+//!
+//! Recording is Kotlin's too (`RecordingService`): `AudioRecord` in a `microphone` foreground service writes the
+//! room's raw PCM into a pipe whose read end is handed to Rust, and the core Pipeline does the rest.
 
 use std::error::Error;
 use std::ffi::CString;
@@ -85,6 +88,62 @@ impl SecretStore for Keystore {
     fn location(&self) -> String {
         KEY_LOCATION.into()
     }
+}
+
+#[derive(Deserialize)]
+struct Capture {
+    fd: i32,
+}
+
+#[derive(Deserialize)]
+struct CaptureProblem {
+    #[serde(default)]
+    problem: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Permissions {
+    #[serde(default)]
+    microphone: Option<String>,
+}
+
+/// Why Tiro is about to ask for permissions, while the microphone isn't allowed yet; `None` once it is.
+pub fn recording_permission_reason(app: &AppHandle) -> Option<String> {
+    let permissions: Permissions = app.state::<Kotlin>().0.run_mobile_plugin("checkPermissions", ()).ok()?;
+    (permissions.microphone.as_deref() != Some("granted")).then(|| {
+        "Start asks for the microphone, to record the room, and for notifications, to show that Tiro is recording and a Stop button."
+            .into()
+    })
+}
+
+/// Asks for the microphone and notification permissions unless they were given. Refuses without the microphone;
+/// without notifications Tiro still records.
+pub async fn ensure_recording_permissions(app: &AppHandle) -> Result<(), String> {
+    let kotlin = app.state::<Kotlin>().0.clone();
+    kotlin.run_mobile_plugin_async::<serde_json::Value>("ensureRecordingPermissions", ()).await.map(drop).map_err(|e| e.to_string())
+}
+
+/// Starts the `microphone` foreground service, and returns the room audio it records: raw 16 kHz mono s16le, until
+/// [`stop_capture`] or the notification's Stop ends it.
+pub fn start_capture(app: &AppHandle) -> Result<std::fs::File, String> {
+    use std::os::fd::FromRawFd;
+    let capture: Capture =
+        app.state::<Kotlin>().0.run_mobile_plugin("startCapture", ()).map_err(|e| format!("could not start recording: {e}"))?;
+    // SAFETY: the Kotlin side detached this pipe's read end and handed it over; nothing else owns it.
+    Ok(unsafe { std::fs::File::from_raw_fd(capture.fd) })
+}
+
+/// Stops recording: the room audio ends once the service has written what it has. Does nothing when not recording.
+pub fn stop_capture(app: &AppHandle) {
+    if let Err(e) = app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("stopCapture", ()) {
+        tracing::warn!("could not stop recording: {e}");
+    }
+}
+
+/// Why the last recording ended on its own, when it failed rather than being stopped.
+pub fn capture_problem(app: &AppHandle) -> Option<String> {
+    let problem: CaptureProblem = app.state::<Kotlin>().0.run_mobile_plugin("captureProblem", ()).ok()?;
+    problem.problem
 }
 
 /// Sends the shell's log to logcat, tagged `Tiro`: a phone has no terminal to print to.

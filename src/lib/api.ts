@@ -38,6 +38,7 @@ export type PipelineEvent =
   | { kind: "segments"; meetingId: string; segments: Segment[] }
   | { kind: "retrying"; meetingId: string; track: Track; message: string; delaySecs: number }
   | { kind: "error"; meetingId: string | null; message: string }
+  | { kind: "waiting"; meetingId: string; chunks: number }
   | { kind: "finished"; meetingId: string };
 
 /** Matches `JobEvent` in src-tauri/src/jobs.rs. */
@@ -297,6 +298,8 @@ export interface SettingsView {
   theme: Theme;
   /** Whether a recording Meeting captures screenshots of the meeting app's window; off until consented to. */
   meetingScreenshots: boolean;
+  /** Whether each Chunk's audio is kept in the Meeting's `recordings/` folder once transcribed. */
+  keepRecordings: boolean;
   /** How the last export with Screenshots included them; preselected next time. */
   exportScreenshots: ScreenshotsMode;
   /** Whether Tiro asks GitHub for newer releases; when off it makes no requests there. */
@@ -319,6 +322,8 @@ export interface Applicable {
   appearance: boolean;
   /** A Remove button for the API key; the desktop's key file is deleted by hand. */
   removeKey: boolean;
+  /** "Keep recordings"; only the phone offers it so far. */
+  keepRecordings: boolean;
 }
 
 /** Matches `UpdateStatus` in src-tauri/src/updates.rs. */
@@ -346,6 +351,8 @@ export interface Microphone {
 
 export const api = {
   startRecording: () => invoke<Meeting>("start_recording"),
+  /** Why Start is about to ask for permissions, until the microphone is allowed; always null on the desktop. */
+  recordingPermissionReason: () => invoke<string | null>("recording_permission_reason"),
   stopRecording: () => invoke<void>("stop_recording"),
   activeMeeting: () => invoke<Meeting | null>("active_meeting"),
   listMeetings: () => invoke<MeetingListing[]>("list_meetings"),
@@ -375,6 +382,7 @@ export const api = {
   removeApiKey: () => invoke<SettingsView>("remove_api_key"),
   setAutostart: (enabled: boolean) => invoke<SettingsView>("set_autostart", { enabled }),
   setMeetingScreenshots: (enabled: boolean) => invoke<SettingsView>("set_meeting_screenshots", { enabled }),
+  setKeepRecordings: (keep: boolean) => invoke<SettingsView>("set_keep_recordings", { keep }),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   /** Off stops all requests to GitHub; on checks now. */
   setCheckForUpdates: (enabled: boolean) => invoke<SettingsView>("set_check_for_updates", { enabled }),
@@ -447,6 +455,8 @@ export const EVENTS = {
   update: "update",
   /** A local model's download state changed; reload it with `api.localStatus`. */
   localModels: "local-models",
+  /** Payload: the microphone's level in dBFS, a few times a second while the phone records. */
+  inputLevel: "input-level",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */

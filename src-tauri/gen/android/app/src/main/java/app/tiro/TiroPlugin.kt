@@ -1,5 +1,6 @@
 package app.tiro
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -7,7 +8,10 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import app.tauri.annotation.Command
+import app.tauri.PermissionState
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -24,11 +28,17 @@ class NewKey {
 }
 
 /**
- * The phone's half of the platform (src-tauri/src/android.rs): the app's internal files folder, and the OpenRouter
- * key. The key is encrypted with AES-GCM under a key that never leaves the Android Keystore; only the ciphertext is
- * saved, in private SharedPreferences. The plain key goes to Rust in memory only.
+ * The phone's half of the platform (src-tauri/src/android.rs): the app's internal files folder, the OpenRouter key,
+ * and recording. The key is encrypted with AES-GCM under a key that never leaves the Android Keystore; only the
+ * ciphertext is saved, in private SharedPreferences. The plain key goes to Rust in memory only. Recording runs in
+ * [RecordingService].
  */
-@TauriPlugin
+@TauriPlugin(
+  permissions = [
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
+  ]
+)
 class TiroPlugin(private val activity: Activity) : Plugin(activity) {
   private val vault by lazy { KeyVault(activity) }
 
@@ -62,6 +72,51 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
   fun removeKey(invoke: Invoke) {
     vault.remove()
     invoke.resolve()
+  }
+
+  /** Asks for the microphone and notifications unless both are allowed. Rejects without the microphone. */
+  @Command
+  fun ensureRecordingPermissions(invoke: Invoke) {
+    if (allowed("microphone") && allowed("notifications")) {
+      invoke.resolve()
+    } else {
+      requestPermissionForAliases(arrayOf("microphone", "notifications"), invoke, "recordingPermissionsAnswered")
+    }
+  }
+
+  @PermissionCallback
+  private fun recordingPermissionsAnswered(invoke: Invoke) {
+    if (allowed("microphone")) {
+      invoke.resolve()
+    } else {
+      invoke.reject("Tiro can't record without the microphone. Allow it in Android Settings › Apps › Tiro › Permissions.")
+    }
+  }
+
+  private fun allowed(alias: String) = getPermissionState(alias) == PermissionState.GRANTED
+
+  /** Starts the recording service and hands Rust the read end of the pipe the room audio arrives on. */
+  @Command
+  fun startCapture(invoke: Invoke) {
+    try {
+      invoke.resolve(JSObject().put("fd", RecordingService.start(activity)))
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
+  @Command
+  fun stopCapture(invoke: Invoke) {
+    RecordingService.stop()
+    invoke.resolve()
+  }
+
+  /** Why the last recording ended on its own, if it failed. */
+  @Command
+  fun captureProblem(invoke: Invoke) {
+    val result = JSObject()
+    RecordingService.problem?.let { result.put("problem", it) }
+    invoke.resolve(result)
   }
 }
 
