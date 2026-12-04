@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use chrono::DateTime;
 use tiro_core::in_person::{self, StartError};
 use tiro_core::pipeline::{PipelineConfig, PipelineEvent};
+use tiro_core::retry::retry_failed_chunks;
 use tiro_core::spend::{Billed, SpendLedger};
 use tiro_core::store::{Meeting, MeetingStatus, MeetingStore};
 use tiro_core::summary::{summarize_meeting, SummarizeError, Summarizer, SummarySettings, ROOM_PROMPT_TEMPLATE};
@@ -235,4 +236,58 @@ async fn with_keep_recordings_off_no_audio_is_kept() {
     let (meeting, _) = record(&data, PipelineConfig::default()).await;
 
     assert!(recordings(&meeting).is_empty());
+}
+
+/// Never answers, as when Android kills Tiro while a Chunk is out for transcription.
+struct NeverAnswers;
+
+#[async_trait]
+impl Transcriber for NeverAnswers {
+    async fn transcribe(&self, _: &ChunkAudio) -> Billed<Vec<Word>, TranscribeError> {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn a_meeting_cut_short_by_the_os_is_finished_incomplete_at_the_next_launch_and_retry_completes_it() {
+    let data = data();
+    let meeting = {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let recording = in_person::start(
+                data.store.clone(),
+                Arc::new(NeverAnswers),
+                data.spend.clone(),
+                PipelineConfig::default(),
+                room_audio(),
+                DateTime::parse_from_rfc3339(STARTED).unwrap(),
+                |_| {},
+            )
+            .unwrap();
+            let meeting = recording.meeting.clone();
+            tokio::task::spawn_blocking(move || recording.pipeline.join()).await.unwrap();
+            meeting
+        })
+        // The process dies: the runtime goes, with every Chunk still waiting on its transcription.
+    };
+    let on_disk = std::fs::read_dir(meeting.chunks_dir()).unwrap().count();
+    assert!(on_disk > 0, "the recorded Chunks are on disk");
+
+    // The next launch opens the store afresh, as the shell does at startup.
+    let store = MeetingStore::open(&data._dir.path().join("meetings"), &data._dir.path().join("index.sqlite")).unwrap();
+    store.rebuild_index().unwrap();
+    store.mark_interrupted().unwrap();
+
+    assert_eq!(store.get(&meeting.id).unwrap().status, MeetingStatus::Incomplete);
+    assert_eq!(std::fs::read_dir(meeting.chunks_dir()).unwrap().count(), on_disk, "no Chunk is lost");
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let report = runtime.block_on(retry_failed_chunks(&store, &meeting.id, &OneWordPerChunk, &PipelineConfig::default(), &data.spend));
+
+    assert_eq!((report.recovered, report.remaining), (on_disk, 0));
+    let meeting = store.get(&meeting.id).unwrap();
+    assert_eq!(meeting.status, MeetingStatus::Complete);
+    let transcript = store.transcript(&meeting).unwrap();
+    assert!(!transcript.is_empty());
+    assert!(transcript.iter().all(|s| s.track == Track::Room));
 }

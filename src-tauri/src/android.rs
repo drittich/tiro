@@ -116,6 +116,49 @@ pub fn recording_permission_reason(app: &AppHandle) -> Option<String> {
     })
 }
 
+/// Whether the microphone was asked for and refused, so Start can't ask again and only Android Settings can allow
+/// it. A microphone never asked for isn't denied.
+pub fn microphone_denied(app: &AppHandle) -> bool {
+    let permissions: Option<Permissions> = app.state::<Kotlin>().0.run_mobile_plugin("checkPermissions", ()).ok();
+    permissions.and_then(|p| p.microphone).is_some_and(|state| matches!(state.as_str(), "denied" | "prompt-with-rationale"))
+}
+
+/// Opens Tiro's page in Android Settings, where the microphone can be allowed.
+pub fn open_app_settings(app: &AppHandle) -> Result<(), String> {
+    app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("openAppSettings", ()).map(drop).map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+struct BatteryExemption {
+    exempt: bool,
+}
+
+/// Whether Android exempts Tiro from battery optimisation.
+pub fn battery_exempt(app: &AppHandle) -> Result<bool, String> {
+    let answer: BatteryExemption = app.state::<Kotlin>().0.run_mobile_plugin("batteryExemption", ()).map_err(|e| e.to_string())?;
+    Ok(answer.exempt)
+}
+
+/// Shows Android's dialog asking to exempt Tiro from battery optimisation, and returns whether it now is.
+pub async fn request_battery_exemption(app: &AppHandle) -> Result<bool, String> {
+    let kotlin = app.state::<Kotlin>().0.clone();
+    let answer: BatteryExemption = kotlin.run_mobile_plugin_async("requestBatteryExemption", ()).await.map_err(|e| e.to_string())?;
+    Ok(answer.exempt)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureReading {
+    silenced: bool,
+    free_bytes: u64,
+}
+
+/// While recording, whether the OS silences the microphone and the bytes free where Meetings are saved.
+pub fn capture_reading(app: &AppHandle) -> Option<(bool, u64)> {
+    let reading: CaptureReading = app.state::<Kotlin>().0.run_mobile_plugin("captureStatus", ()).ok()?;
+    Some((reading.silenced, reading.free_bytes))
+}
+
 /// Asks for the microphone and notification permissions unless they were given. Refuses without the microphone;
 /// without notifications Tiro still records.
 pub async fn ensure_recording_permissions(app: &AppHandle) -> Result<(), String> {

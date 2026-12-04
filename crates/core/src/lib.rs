@@ -3,6 +3,7 @@
 pub mod acks;
 pub mod ask;
 pub mod assembler;
+pub mod capture_watch;
 // Desktop-only (the phone has no login autostart or Meeting detection): not built for Android. `update` is built
 // for its `Version`, which Settings stores, but only the desktop checks for updates.
 #[cfg(not(target_os = "android"))]

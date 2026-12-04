@@ -58,6 +58,34 @@ pub fn recording_permission_reason(#[allow(unused_variables)] app: AppHandle) ->
     None
 }
 
+/// Whether the microphone was refused, so only Android Settings can allow it.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn microphone_denied(app: AppHandle) -> bool {
+    crate::android::microphone_denied(&app)
+}
+
+/// Opens Tiro's page in Android Settings.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn open_app_settings(app: AppHandle) -> Result<(), String> {
+    crate::android::open_app_settings(&app)
+}
+
+/// Whether Android exempts Tiro from battery optimisation.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn battery_exempt(app: AppHandle) -> Result<bool, String> {
+    crate::android::battery_exempt(&app)
+}
+
+/// Asks Android to exempt Tiro from battery optimisation; whether it now is.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub async fn request_battery_exemption(app: AppHandle) -> Result<bool, String> {
+    crate::android::request_battery_exemption(&app).await
+}
+
 #[tauri::command]
 pub fn stop_recording(app: AppHandle, state: State<'_, AppState>) {
     recorder::stop(&app, &state);

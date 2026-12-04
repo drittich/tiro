@@ -349,10 +349,26 @@ export interface Microphone {
   description: string;
 }
 
+/** Matches `CaptureStatus` in crates/core/src/capture_watch.rs. */
+export interface CaptureStatus {
+  /** The OS silences the microphone (a phone call, say); silence is recorded meanwhile. */
+  paused: boolean;
+  /** The warning while free storage is low. */
+  lowStorage: string | null;
+}
+
 export const api = {
   startRecording: () => invoke<Meeting>("start_recording"),
   /** Why Start is about to ask for permissions, until the microphone is allowed; always null on the desktop. */
   recordingPermissionReason: () => invoke<string | null>("recording_permission_reason"),
+  /** Phone only: whether the microphone was refused, so only Android Settings can allow it. */
+  microphoneDenied: () => invoke<boolean>("microphone_denied"),
+  /** Phone only: opens Tiro's page in Android Settings. */
+  openAppSettings: () => invoke<void>("open_app_settings"),
+  /** Phone only: whether Android exempts Tiro from battery optimisation. */
+  batteryExempt: () => invoke<boolean>("battery_exempt"),
+  /** Phone only: asks Android to exempt Tiro from battery optimisation; whether it now is. */
+  requestBatteryExemption: () => invoke<boolean>("request_battery_exemption"),
   stopRecording: () => invoke<void>("stop_recording"),
   activeMeeting: () => invoke<Meeting | null>("active_meeting"),
   listMeetings: () => invoke<MeetingListing[]>("list_meetings"),
@@ -457,6 +473,8 @@ export const EVENTS = {
   localModels: "local-models",
   /** Payload: the microphone's level in dBFS, a few times a second while the phone records. */
   inputLevel: "input-level",
+  /** Payload: `CaptureStatus`, when the phone's recording pauses or resumes, or free storage runs low or recovers. */
+  captureStatus: "capture-status",
 } as const;
 
 /** Served by src-tauri/src/screenshot_protocol.rs. */

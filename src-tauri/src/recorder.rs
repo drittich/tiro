@@ -76,6 +76,10 @@ pub const ACTIVE_MEETING_EVENT: &str = "active-meeting";
 /// src/lib/api.ts.
 #[cfg(target_os = "android")]
 pub const INPUT_LEVEL_EVENT: &str = "input-level";
+/// The phone's recording paused or resumed, or free storage ran low or recovered: a `CaptureStatus`. Matches
+/// `EVENTS.captureStatus` in src/lib/api.ts.
+#[cfg(target_os = "android")]
+pub const CAPTURE_STATUS_EVENT: &str = "capture-status";
 
 /// The app name in the default title of a Meeting recorded without a Detection prompt.
 #[cfg(target_os = "linux")]
@@ -278,8 +282,31 @@ pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
     let _ = started.set(meeting.id.clone());
     *active = Some(ActiveMeeting { meeting: meeting.clone(), pipeline: recording.pipeline });
     drop(active);
+    watch_capture(app.clone(), meeting.id.clone());
     let _ = app.emit(ACTIVE_MEETING_EVENT, Some(&meeting));
     Ok(meeting)
+}
+
+/// Reads the microphone's state and the free storage every second while Meeting `meeting_id` records, and tells the
+/// Live view when it pauses or resumes and when storage runs low.
+#[cfg(target_os = "android")]
+fn watch_capture(app: AppHandle, meeting_id: String) {
+    use tiro_core::capture_watch::CaptureWatch;
+    std::thread::spawn(move || {
+        let mut watch = CaptureWatch::default();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let state = app.state::<AppState>();
+            if !state.active.lock().unwrap().as_ref().is_some_and(|a| a.meeting.id == meeting_id) {
+                return;
+            }
+            let Some((silenced, free_bytes)) = android::capture_reading(&app) else { continue };
+            if let Some(status) = watch.observe(silenced, free_bytes) {
+                tracing::info!("recording: {status:?}");
+                let _ = app.emit(CAPTURE_STATUS_EVENT, status);
+            }
+        }
+    });
 }
 
 /// The room audio ended while the Meeting was still recording: Stop was tapped in the notification, or the

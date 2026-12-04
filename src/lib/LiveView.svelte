@@ -32,7 +32,7 @@
         <path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
-    {#if live.recording}<span class="chip rec">Recording</span>{/if}
+    {#if live.recording}<span class="chip rec">{live.capture.paused ? "Paused" : "Recording"}</span>{/if}
     <h2 class:in-notes={live.meeting !== null} class:phone={onPhone && live.meeting !== null}>{title}</h2>
     {#if live.recording}
       <button class="primary" onclick={() => live.stop()} disabled={live.busy}>
@@ -69,8 +69,36 @@
     </div>
   {/if}
 
-  {#if onPhone && !live.recording && live.permissionReason}
+  {#if onPhone && !live.recording && live.permissionReason && !live.microphoneDenied}
     <p class="reason">{live.permissionReason}</p>
+  {/if}
+
+  {#if onPhone && (live.recording ? live.capture.paused || live.capture.lowStorage : live.microphoneDenied || live.askBattery)}
+    <div class="callouts">
+      {#if live.recording && live.capture.paused}
+        <div class="callout warn" role="status">
+          Recording paused: another app has the microphone, perhaps a call. Tiro carries on when it's free.
+        </div>
+      {/if}
+      {#if live.recording && live.capture.lowStorage}
+        <div class="callout warn" role="alert">{live.capture.lowStorage}</div>
+      {/if}
+      {#if !live.recording && live.microphoneDenied}
+        <div class="callout problem" role="alert">
+          <span>Tiro can't record without the microphone, and it isn't allowed. Allow it under Permissions in Android Settings.</span>
+          <button class="link" onclick={() => live.openAppSettings()}>Open Android Settings</button>
+        </div>
+      {/if}
+      {#if !live.recording && live.askBattery}
+        <div class="callout">
+          <span>Nothing OS may stop a long Meeting to save battery. Let Tiro run without battery optimisation so it doesn't.</span>
+          <span class="actions">
+            <button class="link" onclick={() => live.requestBatteryExemption()}>Allow</button>
+            <button class="link" onclick={() => live.batteryNotNow()}>Not now</button>
+          </span>
+        </div>
+      {/if}
+    </div>
   {/if}
 
   {#if live.error || (live.recording && live.screenshotsProblem) || live.notice}
@@ -262,6 +290,11 @@
     color: inherit;
     font-weight: 600;
     text-decoration: underline;
+  }
+  .callout .actions {
+    flex: none;
+    display: flex;
+    gap: 1rem;
   }
   aside {
     flex: 1;

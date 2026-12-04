@@ -10,13 +10,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.StatFs
 import android.system.Os
 import android.util.Log
 
@@ -25,6 +28,10 @@ import android.util.Log
  * holding a partial wake lock, so it carries on with the screen off. The samples go unchanged into a pipe whose read
  * end Rust hands to the core Pipeline as the Room Track; chunking, VAD and encoding all happen there. The
  * notification shows the elapsed time and a Stop button. Stopping, from the app or the notification, ends the pipe.
+ *
+ * When the OS silences the microphone (an incoming phone call takes it), silence is still written, so the Meeting's
+ * timeline stays true, and the notification says recording is paused until the microphone comes back. Rust reads
+ * [silenced] and [freeBytes] to tell the Live view.
  */
 class RecordingService : Service() {
   companion object {
@@ -55,6 +62,9 @@ class RecordingService : Service() {
     private var pending: ParcelFileDescriptor? = null
     @Volatile private var recording = false
     @Volatile private var stopRequested = false
+    /** The OS gives Tiro silence instead of the room, for example during a phone call. */
+    @Volatile var silenced = false
+      private set
     /** Why the last recording ended on its own; null when it was stopped. */
     @Volatile var problem: String? = null
       private set
@@ -73,6 +83,7 @@ class RecordingService : Service() {
       }
       pending = write
       problem = null
+      silenced = false
       stopRequested = false
       recording = true
       try {
@@ -92,12 +103,16 @@ class RecordingService : Service() {
       stopRequested = true
     }
 
+    /** The bytes free where Meetings are saved. */
+    fun freeBytes(context: Context): Long = StatFs(context.filesDir.absolutePath).availableBytes
+
     private fun takePending(): ParcelFileDescriptor? = synchronized(lock) { pending.also { pending = null } }
   }
 
   private val main = Handler(Looper.getMainLooper())
   private var wakeLock: PowerManager.WakeLock? = null
   private var worker: Thread? = null
+  private var startedAt = 0L
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,7 +127,8 @@ class RecordingService : Service() {
     }
     try {
       createChannel()
-      startForeground(NOTIFICATION, notification(System.currentTimeMillis()), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+      startedAt = System.currentTimeMillis()
+      startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     } catch (e: Exception) {
       // Without the microphone permission, or started from the background.
       Log.w(TAG, "could not start the recording service: $e")
@@ -156,6 +172,13 @@ class RecordingService : Service() {
           .build()
         audio = record
         check(record.state == AudioRecord.STATE_INITIALIZED) { "the microphone couldn't be opened" }
+        // Registered before recording starts, so a call already in progress is reported too.
+        record.registerAudioRecordingCallback(mainExecutor, object : AudioManager.AudioRecordingCallback() {
+          override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            val mine = configs.firstOrNull { it.clientAudioSessionId == record.audioSessionId } ?: return
+            setSilenced(mine.isClientSilenced)
+          }
+        })
         record.startRecording()
         check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "the microphone didn't start" }
         Log.i(TAG, "recording the room")
@@ -164,6 +187,16 @@ class RecordingService : Service() {
         while (!stopRequested) {
           val n = record.read(buffer, 0, buffer.size)
           check(n >= 0) { "the microphone stopped (AudioRecord error $n)" }
+          if (silenced) {
+            // Whatever the OS hands over while silenced is written as true silence, and if it hands over nothing,
+            // 0.1 s of silence keeps the timeline moving.
+            buffer.fill(0)
+            if (n == 0) {
+              Thread.sleep(100)
+              stream.write(buffer)
+              continue
+            }
+          }
           stream.write(buffer, 0, n)
         }
       }
@@ -184,7 +217,16 @@ class RecordingService : Service() {
     }
   }
 
+  /** On the main thread. */
+  private fun setSilenced(now: Boolean) {
+    if (now == silenced) return
+    silenced = now
+    Log.i(TAG, if (now) "the microphone is silenced: recording is paused" else "the microphone is back: recording resumed")
+    if (worker != null) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+  }
+
   private fun finish() {
+    silenced = false
     wakeLock?.let { if (it.isHeld) it.release() }
     wakeLock = null
     worker = null
@@ -208,7 +250,7 @@ class RecordingService : Service() {
     )
   }
 
-  private fun notification(startedAt: Long): Notification {
+  private fun notification(): Notification {
     val stop = PendingIntent.getService(
       this, 0, Intent(this, RecordingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
     )
@@ -218,7 +260,10 @@ class RecordingService : Service() {
     return Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_recording)
       .setContentTitle("Recording a Meeting")
-      .setContentText("Tiro is recording the room.")
+      .setContentText(
+        if (silenced) "Paused: another app has the microphone, perhaps a call. Tiro carries on when it's free."
+        else "Tiro is recording the room."
+      )
       .setWhen(startedAt)
       .setShowWhen(true)
       .setUsesChronometer(true)

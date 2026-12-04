@@ -3,10 +3,16 @@ package app.tiro
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.PermissionState
 import app.tauri.annotation.InvokeArg
@@ -89,7 +95,7 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     if (allowed("microphone")) {
       invoke.resolve()
     } else {
-      invoke.reject("Tiro can't record without the microphone. Allow it in Android Settings › Apps › Tiro › Permissions.")
+      invoke.reject(MICROPHONE_DENIED)
     }
   }
 
@@ -111,6 +117,58 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  /** Opens this app's page in Android's Settings, where a denied permission can be allowed. */
+  @Command
+  fun openAppSettings(invoke: Invoke) {
+    try {
+      activity.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+      )
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("could not open Android Settings: ${e.message}")
+    }
+  }
+
+  /** Whether Android exempts Tiro from battery optimisation. */
+  @Command
+  fun batteryExemption(invoke: Invoke) {
+    invoke.resolve(JSObject().put("exempt", batteryExempt()))
+  }
+
+  /** Shows Android's one-tap dialog asking to exempt Tiro from battery optimisation; resolves with the answer. */
+  @Command
+  fun requestBatteryExemption(invoke: Invoke) {
+    if (batteryExempt()) {
+      invoke.resolve(JSObject().put("exempt", true))
+      return
+    }
+    try {
+      // Tiro is sideloaded, so Play's limits on this request don't apply, and a long Meeting must not be stopped.
+      @Suppress("BatteryLife")
+      val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", activity.packageName, null))
+      startActivityForResult(invoke, intent, "batteryExemptionAnswered")
+    } catch (e: Exception) {
+      invoke.reject("could not ask Android: ${e.message}")
+    }
+  }
+
+  @ActivityCallback
+  fun batteryExemptionAnswered(invoke: Invoke, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+    invoke.resolve(JSObject().put("exempt", batteryExempt()))
+  }
+
+  private fun batteryExempt() =
+    activity.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(activity.packageName)
+
+  /** While recording: whether the OS silences the microphone, and the bytes free where Meetings are saved. */
+  @Command
+  fun captureStatus(invoke: Invoke) {
+    invoke.resolve(
+      JSObject().put("silenced", RecordingService.silenced).put("freeBytes", RecordingService.freeBytes(activity))
+    )
+  }
+
   /** Why the last recording ended on its own, if it failed. */
   @Command
   fun captureProblem(invoke: Invoke) {
@@ -119,6 +177,10 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(result)
   }
 }
+
+/** Start refused: the Live view then offers Android Settings (`openAppSettings`). */
+const val MICROPHONE_DENIED =
+  "Tiro can't record without the microphone, and it isn't allowed. Open Android Settings, choose Permissions › Microphone, and allow it."
 
 /** The OpenRouter key, encrypted at rest by a Keystore key. */
 class KeyVault(context: Context) {
