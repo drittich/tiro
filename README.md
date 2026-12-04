@@ -1,6 +1,6 @@
 # Tiro
 
-A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You: your microphone; Others: whatever plays through your speakers), transcribes them live, through OpenRouter or locally on your GPU, and summarizes them afterwards.
+A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You: your microphone; Others: whatever plays through your speakers), transcribes them live, through OpenRouter or locally on your GPU, and summarizes them afterwards. An Android app records in-person Meetings from a phone on the table, transcribing them through OpenRouter.
 
 ## Install
 
@@ -9,12 +9,16 @@ A tray app for Fedora KDE Plasma that records online meetings as two Tracks (You
 Download the RPM from the [latest release](https://github.com/drittich/tiro/releases/latest), then install it:
 
 ```sh
-sudo dnf install ./Tiro-0.8.4-1.x86_64.rpm
+sudo dnf install ./Tiro-0.9.0-1.x86_64.rpm
 ```
 
 The RPM pulls in `opus`, PipeWire (`pipewire`, `pipewire-libs`, `pipewire-utils`), `pulseaudio-utils` (for `pactl`) and `vulkan-loader` (for local transcription on the GPU). The Silero VAD model is built into the binary. A Local model is downloaded only if you choose [local transcription](#transcribe-locally). See [Which systems it runs on](#which-systems-it-runs-on) before installing on anything other than Fedora KDE Plasma.
 
 Start **Tiro** from the application launcher. To start it at login, tick **Start Tiro when I log in** in Settings: this writes `~/.config/autostart/tiro.desktop`, which starts Tiro in the tray without opening its window. Untick it to remove the file.
+
+### The phone app
+
+Download `Tiro-0.9.0-arm64.apk` from the same release on an Android 15 or later phone (`arm64-v8a`), open it, and allow your browser or file manager to install apps if Android asks. Then enter your OpenRouter API key in **Settings**. Later versions install over it and keep its Meetings. See [Building the Android app](#building-the-android-app) for what it does.
 
 ### Build from source
 
@@ -28,7 +32,7 @@ scripts/build-rpm.sh
 The script asks whether to raise the minor version, builds the RPM, and prints the command to install it, for example:
 
 ```sh
-sudo dnf install ./target/release/bundle/rpm/Tiro-0.8.4-1.x86_64.rpm
+sudo dnf install ./target/release/bundle/rpm/Tiro-0.9.0-1.x86_64.rpm
 ```
 
 See [Versions](#versions) for how the version changes on each build.
@@ -193,7 +197,7 @@ keyAlias=tiro
 `scripts/build-rpm.sh --apk` raises the version and builds the RPM and the APK together. `scripts/build-apk.sh` builds just the APK at the current version. Either way the APK is `target/android/Tiro-<version>-arm64.apk`, with the workspace version as its version name and a version code derived from it (major × 1000000 + minor × 1000 + patch), so each newer APK installs over the last and keeps its Meetings and settings:
 
 ```sh
-adb install -r target/android/Tiro-0.8.4-arm64.apk
+adb install -r target/android/Tiro-0.9.0-arm64.apk
 ```
 
 On the phone the Meetings live in the app's internal storage, and the key is encrypted with a key held in the Android Keystore.
