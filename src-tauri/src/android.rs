@@ -322,9 +322,10 @@ pub async fn share_markdown(app: &AppHandle, name: &str, text: &str) -> Result<(
 /// Writes the export through the system "save as" picker, which starts at `name`. Returns the name the user saved
 /// it under, or `None` when they cancelled.
 pub async fn save_markdown(app: &AppHandle, name: &str, text: &str) -> Result<Option<String>, String> {
-    let saved: Saved =
+    // A cancelled picker resolves with nothing, which arrives as null.
+    let saved: Option<Saved> =
         Kotlin::of(app).call_async("saveMarkdown", Markdown { name, text }).await.map_err(|e| format!("could not save: {e}"))?;
-    Ok(saved.name)
+    Ok(saved.and_then(|s| s.name))
 }
 
 /// Sends the shell's log to logcat, tagged `Tiro`: a phone has no terminal to print to.

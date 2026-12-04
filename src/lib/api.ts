@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { asBytes } from "./bytes";
 
 /** The phone records one Room Track; the desktop records You and Others. */
 export type Track = "you" | "others" | "room";
@@ -405,7 +406,8 @@ export const api = {
   /** For each Segment `transcript` returns, the kept recording that plays it; all null when none were kept. */
   segmentAudio: (meetingId: string) => invoke<(SegmentAudio | null)[]>("segment_audio", { meetingId }),
   /** A kept recording's OGG/Opus bytes. */
-  recording: (meetingId: string, file: string) => invoke<ArrayBuffer>("recording", { meetingId, file }),
+  recording: (meetingId: string, file: string) =>
+    invoke<ArrayBuffer | number[]>("recording", { meetingId, file }).then(asBytes),
   /** Deletes one Screenshot's file for good; refused until the Meeting has stopped. */
   deleteScreenshot: (meetingId: string, file: string) => invoke<void>("delete_screenshot", { meetingId, file }),
   getSettings: () => invoke<SettingsView>("get_settings"),

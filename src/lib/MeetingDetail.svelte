@@ -29,6 +29,7 @@
   import NotesSplit from "./NotesSplit.svelte";
   import ScreenshotViewer from "./ScreenshotViewer.svelte";
   import TranscriptView from "./TranscriptView.svelte";
+  import { onScreen } from "./popover";
 
   let {
     meeting,
@@ -637,7 +638,7 @@
             onclick={() => (spendOpen = !spendOpen)}>{formatUsd(spend.total)}</button
           >
           {#if spendOpen}
-            <div class="spend-breakdown" role="dialog" aria-label="Spend by kind">
+            <div class="spend-breakdown" role="dialog" aria-label="Spend by kind" use:onScreen>
               {#each spend.byKind as k (k.kind)}
                 <span>{SPEND_KIND_LABEL[k.kind]}</span><span class="amount">{formatUsd(k.cost)}</span>
               {/each}
