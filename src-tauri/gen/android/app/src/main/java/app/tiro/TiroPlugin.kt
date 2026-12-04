@@ -2,11 +2,18 @@ package app.tiro
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.PermissionState
 import app.tauri.annotation.InvokeArg
@@ -16,6 +23,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,11 +35,18 @@ class NewKey {
   lateinit var key: String
 }
 
+/** A Meeting's Markdown export, rendered by the core: its file name and contents. */
+@InvokeArg
+class MarkdownFile {
+  lateinit var name: String
+  lateinit var text: String
+}
+
 /**
  * The phone's half of the platform (src-tauri/src/android.rs): the app's internal files folder, the OpenRouter key,
  * and recording. The key is encrypted with AES-GCM under a key that never leaves the Android Keystore; only the
  * ciphertext is saved, in private SharedPreferences. The plain key goes to Rust in memory only. Recording runs in
- * [RecordingService].
+ * [RecordingService]. Exports arrive already rendered by the core, to share or save as they are.
  */
 @TauriPlugin(
   permissions = [
@@ -117,6 +132,70 @@ class TiroPlugin(private val activity: Activity) : Plugin(activity) {
     val result = JSObject()
     RecordingService.problem?.let { result.put("problem", it) }
     invoke.resolve(result)
+  }
+
+  /**
+   * Opens the share sheet with a Markdown export as a `.md` file in the cache's `exports/`, the one folder the
+   * FileProvider serves. Earlier exports are left there for apps that read them late; the cache is the OS's to clear.
+   */
+  @Command
+  fun shareMarkdown(invoke: Invoke) {
+    try {
+      val export = invoke.parseArgs(MarkdownFile::class.java)
+      val file = File(File(activity.cacheDir, "exports").apply { mkdirs() }, export.name)
+      file.writeText(export.text)
+      val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = MARKDOWN
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, export.name.removeSuffix(".md"))
+        clipData = ClipData.newRawUri(export.name, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      activity.startActivity(Intent.createChooser(send, null))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
+  /** Asks where to save a Markdown export with the system "save as" picker; [markdownSaveAnswered] writes it. */
+  @Command
+  fun saveMarkdown(invoke: Invoke) {
+    val export = invoke.parseArgs(MarkdownFile::class.java)
+    val pick = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = MARKDOWN
+      putExtra(Intent.EXTRA_TITLE, export.name)
+    }
+    startActivityForResult(invoke, pick, "markdownSaveAnswered")
+  }
+
+  /** Writes the export to the document the user picked and resolves with its name; resolves empty if they cancelled. */
+  @ActivityCallback
+  fun markdownSaveAnswered(invoke: Invoke, result: ActivityResult) {
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null) {
+      invoke.resolve()
+      return
+    }
+    try {
+      val export = invoke.parseArgs(MarkdownFile::class.java)
+      val out = activity.contentResolver.openOutputStream(uri, "wt") ?: throw IllegalStateException("the folder refused the file")
+      out.use { it.write(export.text.toByteArray(Charsets.UTF_8)) }
+      invoke.resolve(JSObject().put("name", displayName(uri) ?: export.name))
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.toString())
+    }
+  }
+
+  private fun displayName(uri: Uri): String? =
+    activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+
+  private companion object {
+    const val MARKDOWN = "text/markdown"
   }
 }
 

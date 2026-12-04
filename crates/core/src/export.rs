@@ -142,25 +142,37 @@ pub fn export_meeting(store: &MeetingStore, id: &str, display_name: &str, mode: 
 
 /// Writes the export of a stored Meeting without its Transcript or Screenshots to `path`; nothing is written beside it.
 pub fn export_summary(store: &MeetingStore, id: &str, display_name: &str, path: &Path) -> Result<()> {
+    Ok(std::fs::write(path, render_stored(store, id, display_name, true)?)?)
+}
+
+/// Renders the export of a stored Meeting without its Screenshots, as the phone shares and saves it: the Markdown
+/// [`export_meeting`] writes with [`ScreenshotsMode::None`], or with `summary_only` what [`export_summary`] writes.
+pub fn render_stored(store: &MeetingStore, id: &str, display_name: &str, summary_only: bool) -> Result<String> {
     let meeting = store.get(id)?;
     let summary = store.summary(&meeting)?;
     let notes = store.notes(&meeting)?;
-    let markdown = render_summary_markdown(&ExportInput {
+    let transcript = if summary_only { Vec::new() } else { store.transcript(&meeting)? };
+    let input = ExportInput {
         meeting: &meeting,
         summary: summary.as_ref().map(|s| s.markdown.as_str()),
         notes: &notes,
-        transcript: &[],
+        transcript: &transcript,
         display_name,
         screenshots: ExportScreenshots::None,
-    });
-    Ok(std::fs::write(path, markdown)?)
+    };
+    Ok(if summary_only { render_summary_markdown(&input) } else { render_markdown(&input) })
 }
 
-/// Where the Save dialog starts: `<title>.md` in the last export's folder, or in `downloads` if there was none
-/// or it no longer exists. Slashes and control characters in the title become `-`.
+/// Where the Save dialog starts: [`file_name`] in the last export's folder, or in `downloads` if there was none
+/// or it no longer exists.
 pub fn default_path(title: &str, last_dir: Option<&Path>, downloads: &Path) -> PathBuf {
+    last_dir.filter(|d| d.is_dir()).unwrap_or(downloads).join(file_name(title))
+}
+
+/// The export's file name: `<title>.md`, with slashes and control characters in the title turned into `-`.
+pub fn file_name(title: &str) -> String {
     let name: String = title.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '-' } else { c }).collect();
-    last_dir.filter(|d| d.is_dir()).unwrap_or(downloads).join(format!("{name}.md"))
+    format!("{name}.md")
 }
 
 /// The path chosen in the Save dialog, with `.md` added if the name was typed without an extension.
