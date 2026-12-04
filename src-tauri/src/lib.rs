@@ -242,6 +242,10 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         commands::delete_meeting,
         commands::export_default_path,
         commands::export_meeting,
+        #[cfg(target_os = "android")]
+        commands::share_export,
+        #[cfg(target_os = "android")]
+        commands::save_export,
         commands::notes,
         commands::save_notes,
         commands::notes_flushed,
