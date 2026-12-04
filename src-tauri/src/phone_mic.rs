@@ -8,7 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What the recording service reports while it records. Matches `RecordingService.Event` in Kotlin.
+/// What the recording service reports while it records. Matches the `CaptureEvent` object in
+/// `gen/android/app/src/main/java/app/tiro/RecordingService.kt`, which builds each one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CaptureEvent {

@@ -16,6 +16,7 @@ use std::ffi::CString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
@@ -29,21 +30,39 @@ use crate::phone_mic::{CaptureEvent, InputDevice};
 const KEY_LOCATION: &str = "Tiro's app storage, encrypted with a key held in the Android Keystore";
 
 /// The Kotlin half, `app.tiro.TiroPlugin` in `gen/android`.
+#[derive(Clone)]
 struct Kotlin(PluginHandle<Wry>);
+
+impl Kotlin {
+    /// The Kotlin half that [`plugin`] loaded.
+    fn of(app: &AppHandle) -> Self {
+        app.state::<Kotlin>().inner().clone()
+    }
+
+    /// Runs a `@Command` of `TiroPlugin` and reads its answer.
+    fn call<T: DeserializeOwned>(&self, command: &str, payload: impl Serialize) -> Result<T, String> {
+        self.0.run_mobile_plugin(command, payload).map_err(|e| e.to_string())
+    }
+
+    /// Runs a `@Command` of `TiroPlugin` that waits on the user, such as a permission or a picker.
+    async fn call_async<T: DeserializeOwned>(&self, command: &str, payload: impl Serialize) -> Result<T, String> {
+        self.0.run_mobile_plugin_async(command, payload).await.map_err(|e| e.to_string())
+    }
+}
 
 /// Loads the Kotlin half. It must be added to the builder, since [`platform`] asks it for the folders.
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("tiro")
         .setup(|app, api| {
-            let kotlin = api.register_android_plugin("app.tiro", "TiroPlugin")?;
+            let kotlin = Kotlin(api.register_android_plugin("app.tiro", "TiroPlugin")?);
             // A Quick Settings tile tap reaches Rust through the Kotlin plugin's event, and the UI through this one.
             let handle = app.clone();
             let tile_tapped = Channel::new(move |_| {
                 let _ = handle.emit(TILE_START_EVENT, ());
                 Ok(())
             });
-            kotlin.run_mobile_plugin::<serde_json::Value>("registerListener", Listener { event: "tileStart", handler: tile_tapped })?;
-            app.manage(Kotlin(kotlin));
+            kotlin.call::<serde_json::Value>("registerListener", Listener { event: "tileStart", handler: tile_tapped })?;
+            app.manage(kotlin);
             Ok(())
         })
         .build()
@@ -69,7 +88,7 @@ struct TileStart {
 /// Whether a tile tap is waiting to start a Meeting (`RecordingTile` in `gen/android`). Taking it clears it, so
 /// each tap starts at most once, and brings the Live view forward, where the start's progress or error shows.
 pub fn take_tile_start(app: &AppHandle) -> bool {
-    let taken = app.state::<Kotlin>().0.run_mobile_plugin::<TileStart>("takeTileStart", ());
+    let taken = Kotlin::of(app).call::<TileStart>("takeTileStart", ());
     let requested = taken.map(|t| t.requested).unwrap_or_else(|e| {
         tracing::warn!("could not ask about the Quick Settings tile: {e}");
         false
@@ -83,7 +102,7 @@ pub fn take_tile_start(app: &AppHandle) -> bool {
 /// The Meeting a tile tap asked for records: if the tap opened Tiro, it goes back to the background once the
 /// recording service is in the foreground.
 pub fn tile_started(app: &AppHandle) {
-    if let Err(e) = app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("tileStarted", ()) {
+    if let Err(e) = Kotlin::of(app).call::<serde_json::Value>("tileStarted", ()) {
         tracing::warn!("could not send Tiro back after the tile started a Meeting: {e}");
     }
 }
@@ -96,8 +115,8 @@ struct Folder {
 /// The data folder is the app's internal files folder, laid out as on the desktop (ADR-0005); the config folder is
 /// `config/` inside it.
 pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn Error>> {
-    let kotlin = app.state::<Kotlin>().0.clone();
-    let files: Folder = kotlin.run_mobile_plugin("filesDir", ())?;
+    let kotlin = Kotlin::of(app);
+    let files: Folder = kotlin.call("filesDir", ())?;
     tracing::info!("data folder: {}", files.path.display());
     Ok(Platform {
         data: DataFolder::new(files.path.clone()),
@@ -107,7 +126,7 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn Error>> {
 }
 
 /// The key as the Kotlin side keeps it.
-struct Keystore(PluginHandle<Wry>);
+struct Keystore(Kotlin);
 
 #[derive(Deserialize)]
 struct StoredKey {
@@ -122,7 +141,7 @@ struct NewKey<'a> {
 
 impl Keystore {
     fn call<T: serde::de::DeserializeOwned>(&self, command: &str, payload: impl Serialize) -> Result<T, KeyError> {
-        self.0.run_mobile_plugin(command, payload).map_err(|e| KeyError::Io(e.to_string()))
+        self.0.call(command, payload).map_err(KeyError::Io)
     }
 }
 
@@ -178,7 +197,7 @@ struct Permissions {
 
 /// Why Tiro is about to ask for permissions, while the microphone isn't allowed yet; `None` once it is.
 pub fn recording_permission_reason(app: &AppHandle) -> Option<String> {
-    let permissions: Permissions = app.state::<Kotlin>().0.run_mobile_plugin("checkPermissions", ()).ok()?;
+    let permissions: Permissions = Kotlin::of(app).call("checkPermissions", ()).ok()?;
     (permissions.microphone.as_deref() != Some("granted")).then(|| {
         "Start asks for the microphone, to record the room, and for notifications, to show that Tiro is recording and a Stop button."
             .into()
@@ -188,13 +207,13 @@ pub fn recording_permission_reason(app: &AppHandle) -> Option<String> {
 /// Whether the microphone was asked for and refused, so Start can't ask again and only Android Settings can allow
 /// it. A microphone never asked for isn't denied.
 pub fn microphone_denied(app: &AppHandle) -> bool {
-    let permissions: Option<Permissions> = app.state::<Kotlin>().0.run_mobile_plugin("checkPermissions", ()).ok();
+    let permissions: Option<Permissions> = Kotlin::of(app).call("checkPermissions", ()).ok();
     permissions.and_then(|p| p.microphone).is_some_and(|state| matches!(state.as_str(), "denied" | "prompt-with-rationale"))
 }
 
 /// Opens Tiro's page in Android Settings, where the microphone can be allowed.
 pub fn open_app_settings(app: &AppHandle) -> Result<(), String> {
-    app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("openAppSettings", ()).map(drop).map_err(|e| e.to_string())
+    Kotlin::of(app).call::<serde_json::Value>("openAppSettings", ()).map(drop)
 }
 
 #[derive(Deserialize)]
@@ -204,14 +223,13 @@ struct BatteryExemption {
 
 /// Whether Android exempts Tiro from battery optimisation.
 pub fn battery_exempt(app: &AppHandle) -> Result<bool, String> {
-    let answer: BatteryExemption = app.state::<Kotlin>().0.run_mobile_plugin("batteryExemption", ()).map_err(|e| e.to_string())?;
+    let answer: BatteryExemption = Kotlin::of(app).call("batteryExemption", ())?;
     Ok(answer.exempt)
 }
 
 /// Shows Android's dialog asking to exempt Tiro from battery optimisation, and returns whether it now is.
 pub async fn request_battery_exemption(app: &AppHandle) -> Result<bool, String> {
-    let kotlin = app.state::<Kotlin>().0.clone();
-    let answer: BatteryExemption = kotlin.run_mobile_plugin_async("requestBatteryExemption", ()).await.map_err(|e| e.to_string())?;
+    let answer: BatteryExemption = Kotlin::of(app).call_async("requestBatteryExemption", ()).await?;
     Ok(answer.exempt)
 }
 
@@ -222,20 +240,19 @@ struct FreeBytes {
 
 /// The bytes free where Meetings are saved.
 pub fn free_bytes(app: &AppHandle) -> Option<u64> {
-    let free: FreeBytes = app.state::<Kotlin>().0.run_mobile_plugin("freeBytes", ()).ok()?;
+    let free: FreeBytes = Kotlin::of(app).call("freeBytes", ()).ok()?;
     Some(free.bytes)
 }
 
 /// Asks for the microphone and notification permissions unless they were given. Refuses without the microphone;
 /// without notifications Tiro still records.
 pub async fn ensure_recording_permissions(app: &AppHandle) -> Result<(), String> {
-    let kotlin = app.state::<Kotlin>().0.clone();
-    kotlin.run_mobile_plugin_async::<serde_json::Value>("ensureRecordingPermissions", ()).await.map(drop).map_err(|e| e.to_string())
+    Kotlin::of(app).call_async::<serde_json::Value>("ensureRecordingPermissions", ()).await.map(drop)
 }
 
 /// The connected headset mics, wired, Bluetooth or USB, that can record the Room Track instead of the phone's own.
 pub fn list_input_devices(app: &AppHandle) -> Result<Vec<InputDevice>, String> {
-    let listed: InputDevices = app.state::<Kotlin>().0.run_mobile_plugin("listInputDevices", ()).map_err(|e| e.to_string())?;
+    let listed: InputDevices = Kotlin::of(app).call("listInputDevices", ())?;
     Ok(listed.devices)
 }
 
@@ -261,22 +278,21 @@ pub fn start_capture(
         Ok(())
     });
     let start = StartCapture { device: device.map(str::to_owned), on_event };
-    let capture: Capture =
-        app.state::<Kotlin>().0.run_mobile_plugin("startCapture", start).map_err(|e| format!("could not start recording: {e}"))?;
+    let capture: Capture = Kotlin::of(app).call("startCapture", start).map_err(|e| format!("could not start recording: {e}"))?;
     // SAFETY: the Kotlin side detached this pipe's read end and handed it over; nothing else owns it.
     Ok(unsafe { std::fs::File::from_raw_fd(capture.fd) })
 }
 
 /// Stops recording: the room audio ends once the service has written what it has. Does nothing when not recording.
 pub fn stop_capture(app: &AppHandle) {
-    if let Err(e) = app.state::<Kotlin>().0.run_mobile_plugin::<serde_json::Value>("stopCapture", ()) {
+    if let Err(e) = Kotlin::of(app).call::<serde_json::Value>("stopCapture", ()) {
         tracing::warn!("could not stop recording: {e}");
     }
 }
 
 /// Why the last recording ended on its own, when it failed rather than being stopped.
 pub fn capture_problem(app: &AppHandle) -> Option<String> {
-    let problem: CaptureProblem = app.state::<Kotlin>().0.run_mobile_plugin("captureProblem", ()).ok()?;
+    let problem: CaptureProblem = Kotlin::of(app).call("captureProblem", ()).ok()?;
     problem.problem
 }
 
@@ -296,9 +312,8 @@ struct Saved {
 /// Opens Android's share sheet with the export as the `.md` file `name`, shared from the app's cache through its
 /// FileProvider.
 pub async fn share_markdown(app: &AppHandle, name: &str, text: &str) -> Result<(), String> {
-    let kotlin = app.state::<Kotlin>().0.clone();
-    kotlin
-        .run_mobile_plugin_async::<serde_json::Value>("shareMarkdown", Markdown { name, text })
+    Kotlin::of(app)
+        .call_async::<serde_json::Value>("shareMarkdown", Markdown { name, text })
         .await
         .map(drop)
         .map_err(|e| format!("could not share: {e}"))
@@ -307,9 +322,8 @@ pub async fn share_markdown(app: &AppHandle, name: &str, text: &str) -> Result<(
 /// Writes the export through the system "save as" picker, which starts at `name`. Returns the name the user saved
 /// it under, or `None` when they cancelled.
 pub async fn save_markdown(app: &AppHandle, name: &str, text: &str) -> Result<Option<String>, String> {
-    let kotlin = app.state::<Kotlin>().0.clone();
     let saved: Saved =
-        kotlin.run_mobile_plugin_async("saveMarkdown", Markdown { name, text }).await.map_err(|e| format!("could not save: {e}"))?;
+        Kotlin::of(app).call_async("saveMarkdown", Markdown { name, text }).await.map_err(|e| format!("could not save: {e}"))?;
     Ok(saved.name)
 }
 
