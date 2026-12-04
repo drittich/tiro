@@ -363,3 +363,26 @@ fn room_segments_are_labelled_room() {
         "{markdown}"
     );
 }
+
+#[test]
+fn the_phone_shares_and_saves_the_same_markdown_the_desktop_writes() {
+    let (_dir, store, meeting) = stored_meeting_with_screenshots();
+    std::fs::write(meeting.dir.join("notes.md"), "Ask Sam.\n").unwrap();
+    std::fs::write(meeting.dir.join("summary.md"), "## TL;DR\nShort.\n").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let summary_path = out.path().join("summary.md");
+    tiro_core::export::export_summary(&store, &meeting.id, "Darcy", &summary_path).unwrap();
+
+    let everything = tiro_core::export::render_stored(&store, &meeting.id, "Darcy", false).unwrap();
+    let summary = tiro_core::export::render_stored(&store, &meeting.id, "Darcy", true).unwrap();
+
+    assert_eq!(everything, export_to_string(&store, &meeting.id, ScreenshotsMode::None));
+    assert!(everything.contains("**[00:04] Darcy:** Sure."), "{everything}");
+    assert_eq!(summary, std::fs::read_to_string(summary_path).unwrap());
+}
+
+#[test]
+fn the_shared_file_is_named_after_the_meeting() {
+    assert_eq!(tiro_core::export::file_name("In person — 2026-12-03 14:05"), "In person — 2026-12-03 14:05.md");
+    assert_eq!(tiro_core::export::file_name("Q3/Q4 plan\\draft\n"), "Q3-Q4 plan-draft-.md");
+}

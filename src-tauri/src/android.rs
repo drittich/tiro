@@ -5,6 +5,8 @@
 //!
 //! Recording is Kotlin's too (`RecordingService`): `AudioRecord` in a `microphone` foreground service writes the
 //! room's raw PCM into a pipe whose read end is handed to Rust, and the core Pipeline does the rest.
+//!
+//! The Markdown export is rendered by the core and handed to Kotlin to share or save as it is.
 
 use std::error::Error;
 use std::ffi::CString;
@@ -184,6 +186,39 @@ pub fn stop_capture(app: &AppHandle) {
 pub fn capture_problem(app: &AppHandle) -> Option<String> {
     let problem: CaptureProblem = app.state::<Kotlin>().0.run_mobile_plugin("captureProblem", ()).ok()?;
     problem.problem
+}
+
+/// A Markdown export handed to Kotlin to share or save.
+#[derive(Serialize)]
+struct Markdown<'a> {
+    name: &'a str,
+    text: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Saved {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Opens Android's share sheet with the export as the `.md` file `name`, shared from the app's cache through its
+/// FileProvider.
+pub async fn share_markdown(app: &AppHandle, name: &str, text: &str) -> Result<(), String> {
+    let kotlin = app.state::<Kotlin>().0.clone();
+    kotlin
+        .run_mobile_plugin_async::<serde_json::Value>("shareMarkdown", Markdown { name, text })
+        .await
+        .map(drop)
+        .map_err(|e| format!("could not share: {e}"))
+}
+
+/// Writes the export through the system "save as" picker, which starts at `name`. Returns the name the user saved
+/// it under, or `None` when they cancelled.
+pub async fn save_markdown(app: &AppHandle, name: &str, text: &str) -> Result<Option<String>, String> {
+    let kotlin = app.state::<Kotlin>().0.clone();
+    let saved: Saved =
+        kotlin.run_mobile_plugin_async("saveMarkdown", Markdown { name, text }).await.map_err(|e| format!("could not save: {e}"))?;
+    Ok(saved.name)
 }
 
 /// Sends the shell's log to logcat, tagged `Tiro`: a phone has no terminal to print to.
