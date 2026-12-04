@@ -101,7 +101,7 @@
     </div>
   {/if}
 
-  {#if live.error || (live.recording && live.screenshotsProblem) || live.notice}
+  {#if live.error || (live.recording && (live.screenshotsProblem || live.inputNotice)) || live.notice}
     <div class="callouts">
       {#if live.error}
         <div class="callout problem" role="alert">
@@ -111,6 +111,9 @@
       {/if}
       {#if live.recording && live.screenshotsProblem}
         <div class="callout warn">{live.screenshotsProblem}</div>
+      {/if}
+      {#if live.recording && live.inputNotice}
+        <div class="callout warn" role="status">{live.inputNotice}</div>
       {/if}
       {#if live.notice}
         <div class="callout" class:ok={live.summaryReady}>

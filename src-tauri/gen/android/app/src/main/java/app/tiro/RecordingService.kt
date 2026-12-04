@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -22,6 +24,8 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.system.Os
 import android.util.Log
+import app.tauri.plugin.JSObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Records the room while a Meeting runs: `AudioRecord` at 16 kHz mono 16-bit, in a `microphone` foreground service
@@ -29,9 +33,13 @@ import android.util.Log
  * end Rust hands to the core Pipeline as the Room Track; chunking, VAD and encoding all happen there. The
  * notification shows the elapsed time and a Stop button. Stopping, from the app or the notification, ends the pipe.
  *
+ * It records from the headset mic chosen in Settings while that is connected ([InputDevices]). When the chosen mic
+ * isn't connected at Start, or disconnects mid-Meeting, it carries on with the phone's own microphones and reports
+ * a `fellBack` event, so the Live view can say so.
+ *
  * When the OS silences the microphone (an incoming phone call takes it), silence is still written, so the Meeting's
- * timeline stays true, and the notification says recording is paused until the microphone comes back. Rust reads
- * [silenced] and [freeBytes] to tell the Live view.
+ * timeline stays true; the notification says recording is paused until the microphone comes back, and `paused` and
+ * `resumed` events tell the Live view.
  */
 class RecordingService : Service() {
   companion object {
@@ -60,6 +68,11 @@ class RecordingService : Service() {
     private val lock = Any()
     /** The pipe's write end, from [start] until the service picks it up. */
     private var pending: ParcelFileDescriptor? = null
+    /** The chosen headset mic's key, from [start]; null records with the phone's microphones. */
+    @Volatile private var wanted: String? = null
+    /** Hears what happens while recording: `{kind: "fellBack", device, cause}`, `{kind: "paused"}` and
+     * `{kind: "resumed"}`. */
+    @Volatile private var onEvent: ((JSObject) -> Unit)? = null
     @Volatile private var recording = false
     /** From [start] until the recording has ended; the Quick Settings tile shows it. */
     val isRecording get() = recording
@@ -68,8 +81,7 @@ class RecordingService : Service() {
       private set
     @Volatile private var stopRequested = false
     /** The OS gives Tiro silence instead of the room, for example during a phone call. */
-    @Volatile var silenced = false
-      private set
+    @Volatile private var silenced = false
     /** Why the last recording ended on its own; null when it was stopped. */
     @Volatile var problem: String? = null
       private set
@@ -78,7 +90,7 @@ class RecordingService : Service() {
      * Starts recording and returns the read end of the pipe the audio arrives on, detached: the caller owns it.
      * Must be called while Tiro's activity is in the foreground, as Android requires for a microphone service.
      */
-    fun start(context: Context): Int = synchronized(lock) {
+    fun start(context: Context, device: String?, events: (JSObject) -> Unit): Int = synchronized(lock) {
       check(!recording) { "Tiro is already recording." }
       val (read, write) = ParcelFileDescriptor.createPipe()
       try {
@@ -87,6 +99,8 @@ class RecordingService : Service() {
         Log.w(TAG, "could not enlarge the audio pipe: $e")
       }
       pending = write
+      wanted = device
+      onEvent = events
       problem = null
       silenced = false
       stopRequested = false
@@ -115,6 +129,19 @@ class RecordingService : Service() {
   }
 
   private val main = Handler(Looper.getMainLooper())
+  private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+  /** The headset mic being recorded from; null once recording is on the phone's microphones. */
+  @Volatile private var chosen: InputDevices.Choice? = null
+  /** Set when [chosen] disconnects, so the recording loop moves to the phone's microphones. */
+  private val lost = AtomicBoolean(false)
+  /** Whether a Bluetooth mic was made the communication device, to be cleared when recording leaves it. */
+  private var communicating = false
+  private val devices = object : AudioDeviceCallback() {
+    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+      val mic = chosen ?: return
+      if (removed.any { it.id == mic.device.id }) lost.set(true)
+    }
+  }
   private var wakeLock: PowerManager.WakeLock? = null
   private var worker: Thread? = null
   private var startedAt = 0L
@@ -158,41 +185,35 @@ class RecordingService : Service() {
     return START_NOT_STICKY
   }
 
-  @SuppressLint("MissingPermission") // asked for by TiroPlugin before recording starts
   private fun record(out: ParcelFileDescriptor) {
     var audio: AudioRecord? = null
+    val want = wanted
+    chosen = want?.let { InputDevices.find(audioManager, it) }
+    if (want != null && chosen == null) fellBack(want.substringAfter(':'), "notConnected")
+    audioManager.registerAudioDeviceCallback(devices, main)
     try {
       ParcelFileDescriptor.AutoCloseOutputStream(out).use { stream ->
-        val format = AudioFormat.Builder()
-          .setSampleRate(SAMPLE_RATE)
-          .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-          .build()
-        val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val record = AudioRecord.Builder()
-          .setContext(this)
-          .setAudioSource(AUDIO_SOURCE)
-          .setAudioFormat(format)
-          .setBufferSizeInBytes(maxOf(min * 4, SAMPLE_RATE * 2 * 2))
-          // So the camera or another app recording doesn't silence the Meeting.
-          .setPrivacySensitive(true)
-          .build()
-        audio = record
-        check(record.state == AudioRecord.STATE_INITIALIZED) { "the microphone couldn't be opened" }
-        // Registered before recording starts, so a call already in progress is reported too.
-        record.registerAudioRecordingCallback(mainExecutor, object : AudioManager.AudioRecordingCallback() {
-          override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
-            val mine = configs.firstOrNull { it.clientAudioSessionId == record.audioSessionId } ?: return
-            setSilenced(mine.isClientSilenced)
-          }
-        })
-        record.startRecording()
-        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "the microphone didn't start" }
-        Log.i(TAG, "recording the room")
+        var record = open(chosen?.device).also { audio = it }
+        Log.i(TAG, "recording the room from ${chosen?.name ?: "the phone's microphones"}")
         // 0.1 s of little-endian 16-bit samples, as the Pipeline reads them.
         val buffer = ByteArray(SAMPLE_RATE / 10 * 2)
         while (!stopRequested) {
+          if (lost.getAndSet(false)) {
+            chosen?.let { mic ->
+              Log.i(TAG, "${mic.name} disconnected; recording with the phone's microphones")
+              chosen = null
+              close(record)
+              audio = null
+              record = open(null).also { audio = it }
+              fellBack(mic.name, "disconnected")
+            }
+          }
           val n = record.read(buffer, 0, buffer.size)
+          if (n < 0 && chosen != null) {
+            // A headset going away can end its stream before the device callback says so.
+            lost.set(true)
+            continue
+          }
           check(n >= 0) { "the microphone stopped (AudioRecord error $n)" }
           if (silenced) {
             // Whatever the OS hands over while silenced is written as true silence, and if it hands over nothing,
@@ -213,14 +234,19 @@ class RecordingService : Service() {
         problem = e.message ?: e.toString()
       }
     } finally {
-      audio?.let {
-        try {
-          it.stop()
-        } catch (_: Exception) {
-        }
-        it.release()
-      }
+      audioManager.unregisterAudioDeviceCallback(devices)
+      audio?.let { close(it) }
       Log.i(TAG, "stopped recording the room")
+    }
+  }
+
+  /** Calls [setSilenced] when the OS silences `record` or gives it back. */
+  private val silencing = { record: AudioRecord ->
+    object : AudioManager.AudioRecordingCallback() {
+      override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+        val mine = configs.firstOrNull { it.clientAudioSessionId == record.audioSessionId } ?: return
+        setSilenced(mine.isClientSilenced)
+      }
     }
   }
 
@@ -230,6 +256,74 @@ class RecordingService : Service() {
     silenced = now
     Log.i(TAG, if (now) "the microphone is silenced: recording is paused" else "the microphone is back: recording resumed")
     if (worker != null) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+    report(JSObject().put("kind", if (now) "paused" else "resumed"))
+  }
+
+  /**
+   * Opens and starts `AudioRecord` on `mic`, or on the phone's microphones when it is null. A Bluetooth mic is made
+   * the communication device first, as Android 12 and later require for SCO and LE audio input, and is recorded as
+   * a voice-communication source, the one Android routes to the communication device.
+   */
+  @SuppressLint("MissingPermission") // asked for by TiroPlugin before recording starts
+  private fun open(mic: AudioDeviceInfo?): AudioRecord {
+    val bluetooth = mic != null && InputDevices.isBluetooth(mic)
+    if (bluetooth) {
+      val route = InputDevices.communicationDevice(audioManager, mic!!)
+      communicating = route != null && audioManager.setCommunicationDevice(route)
+      if (!communicating) Log.w(TAG, "could not route Bluetooth audio to ${mic.productName}")
+    }
+    val format = AudioFormat.Builder()
+      .setSampleRate(SAMPLE_RATE)
+      .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+      .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+      .build()
+    val min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    val record = AudioRecord.Builder()
+      .setContext(this)
+      .setAudioSource(if (bluetooth) MediaRecorder.AudioSource.VOICE_COMMUNICATION else AUDIO_SOURCE)
+      .setAudioFormat(format)
+      .setBufferSizeInBytes(maxOf(min * 4, SAMPLE_RATE * 2 * 2))
+      // So the camera or another app recording doesn't silence the Meeting.
+      .setPrivacySensitive(true)
+      .build()
+    try {
+      check(record.state == AudioRecord.STATE_INITIALIZED) { "the microphone couldn't be opened" }
+      if (mic != null && !record.setPreferredDevice(mic)) Log.w(TAG, "could not prefer ${mic.productName}")
+      // Registered before recording starts, so a call already in progress is reported too.
+      record.registerAudioRecordingCallback(mainExecutor, silencing(record))
+      record.startRecording()
+      check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "the microphone didn't start" }
+    } catch (e: Exception) {
+      close(record)
+      throw e
+    }
+    return record
+  }
+
+  /** Stops and releases `record`, and gives up the Bluetooth route it used. */
+  private fun close(record: AudioRecord) {
+    try {
+      record.stop()
+    } catch (_: Exception) {
+    }
+    record.release()
+    if (communicating) {
+      audioManager.clearCommunicationDevice()
+      communicating = false
+    }
+  }
+
+  /** Tells the app that recording is on the phone's microphones instead of `device`, and why. */
+  private fun fellBack(device: String, cause: String) {
+    report(JSObject().put("kind", "fellBack").put("device", device).put("cause", cause))
+  }
+
+  private fun report(event: JSObject) {
+    try {
+      onEvent?.invoke(event)
+    } catch (e: Exception) {
+      Log.w(TAG, "could not report $event: $e")
+    }
   }
 
   private fun finish() {

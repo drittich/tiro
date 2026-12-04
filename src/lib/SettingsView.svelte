@@ -7,6 +7,7 @@
     formatGb,
     formatMemory,
     formatUsd,
+    type InputDevice,
     type LocalModelId,
     type LocalModelView,
     type LocalStatus,
@@ -18,6 +19,7 @@
     type UpdateStatus,
   } from "./api";
   import { applyAppearance, BUNDLED_FONTS } from "./appearance";
+  import { phoneMicChoices } from "./phoneMic";
 
   // ZDR-eligible models from the spike (issue 01). Any OpenRouter transcription model ID can be typed in.
   const KNOWN_MODELS = ["elevenlabs/scribe-v2", "openai/whisper-large-v3-turbo", "deepgram/nova-3", "assemblyai/universal-3-6-pro"];
@@ -35,6 +37,9 @@
   let localProblem = $state<string | null>(null);
   let mic = $state("");
   let microphones = $state<Microphone[]>([]);
+  let phoneMic = $state("");
+  let inputDevices = $state<InputDevice[]>([]);
+  let phoneMicProblem = $state<string | null>(null);
   let apiKey = $state("");
   let displayName = $state("");
   let summaryModel = $state("");
@@ -76,6 +81,7 @@
       view = v;
       // Only what applies here is asked about, so the phone isn't asked for desktop-only things it can't answer.
       if (v.applicable.desktopRecording) api.listMicrophones().then((m) => (microphones = m)).catch(() => (microphones = []));
+      if (v.applicable.phoneMic) listInputDevices();
       if (v.applicable.localTranscription) watchLocal();
       if (v.applicable.updates) watchUpdates();
       if (v.applicable.appearance) {
@@ -88,6 +94,7 @@
       sttModel = v.sttModel;
       localModel = v.localModel;
       mic = v.mic ?? "";
+      phoneMic = v.phoneMic ?? "";
       displayName = v.displayName;
       summaryModel = v.summaryModel;
       embeddingModel = v.embeddingModel;
@@ -220,6 +227,24 @@
     }
   }
 
+  /** The connected headset mics, listed again when the choice is opened so a mic plugged in since shows up. */
+  function listInputDevices() {
+    api.listInputDevices().then((d) => (inputDevices = d)).catch(() => (inputDevices = []));
+  }
+
+  /** Saved at once, apart from the Save button. */
+  async function choosePhoneMic(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    const chosen = select.value;
+    phoneMicProblem = null;
+    try {
+      phoneMic = (await api.setPhoneMic(chosen || null)).phoneMic ?? "";
+    } catch (e) {
+      select.value = phoneMic;
+      phoneMicProblem = String(e);
+    }
+  }
+
   /** Saved at once, apart from the Save button. */
   async function toggleKeepRecordings(event: Event) {
     const checkbox = event.currentTarget as HTMLInputElement;
@@ -324,6 +349,28 @@
             </label>
             {#if screenshotsProblem}<p class="problem">{screenshotsProblem}</p>{/if}
           </div>
+        </div>
+      </section>
+      {/if}
+
+      {#if applies?.phoneMic}
+      <section class="card" aria-labelledby="s-phone-recording">
+        <header>
+          <h2 id="s-phone-recording">Recording</h2>
+          <p>What Tiro records an in-person Meeting with.</p>
+        </header>
+        <div class="field">
+          <label for="phone-mic">Microphone</label>
+          <select id="phone-mic" value={phoneMic} onfocus={listInputDevices} onchange={choosePhoneMic}>
+            {#each phoneMicChoices(inputDevices, phoneMic || null) as choice (choice.value)}
+              <option value={choice.value}>{choice.label}</option>
+            {/each}
+          </select>
+          <p class="hint">
+            A wired, Bluetooth or USB headset mic, such as a lapel mic for a talk, can record instead of the phone. If it
+            disconnects during a Meeting, recording carries on with the phone's microphones. Saved as soon as you change it.
+          </p>
+          {#if phoneMicProblem}<p class="problem">{phoneMicProblem}</p>{/if}
         </div>
       </section>
       {/if}
