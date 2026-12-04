@@ -76,6 +76,10 @@ pub const ACTIVE_MEETING_EVENT: &str = "active-meeting";
 /// src/lib/api.ts.
 #[cfg(target_os = "android")]
 pub const INPUT_LEVEL_EVENT: &str = "input-level";
+/// The phone's recording paused or resumed, or free storage ran low or recovered: a `CaptureStatus`. Matches
+/// `EVENTS.captureStatus` in src/lib/api.ts.
+#[cfg(target_os = "android")]
+pub const CAPTURE_STATUS_EVENT: &str = "capture-status";
 /// Why the phone records with its own microphones rather than the chosen headset mic. Matches
 /// `EVENTS.captureNotice` in src/lib/api.ts.
 #[cfg(target_os = "android")]
@@ -227,8 +231,11 @@ const LEVEL_WINDOW: usize = SAMPLE_RATE as usize / 5;
 #[cfg(target_os = "android")]
 pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
     use std::sync::OnceLock;
+    use tiro_core::capture_watch::CaptureWatch;
     use tiro_core::in_person::{self, StartError};
     use tiro_core::level::LevelMeter;
+
+    use crate::phone_mic::CaptureEvent;
 
     let state = app.state::<AppState>();
     let refusal = |active: &Option<ActiveMeeting>| {
@@ -247,10 +254,23 @@ pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
         return Err(refused);
     }
     let handle = app.clone();
+    // Paused and resumed by the recording service, warned about low storage by `watch_storage`.
+    let watch = Arc::new(Mutex::new(CaptureWatch::default()));
+    let silencing = watch.clone();
     let room = android::start_capture(app, settings.phone_mic.as_deref(), move |event| {
-        let notice = event.notice();
-        tracing::info!("{notice}");
-        let _ = handle.emit(CAPTURE_NOTICE_EVENT, notice);
+        if let Some(notice) = event.notice() {
+            tracing::info!("{notice}");
+            let _ = handle.emit(CAPTURE_NOTICE_EVENT, notice);
+        }
+        let silenced = match event {
+            CaptureEvent::Paused => true,
+            CaptureEvent::Resumed => false,
+            CaptureEvent::FellBack { .. } => return,
+        };
+        if let Some(status) = silencing.lock().unwrap().silenced(silenced) {
+            tracing::info!("recording: {status:?}");
+            let _ = handle.emit(CAPTURE_STATUS_EVENT, status);
+        }
     })?;
     let handle = app.clone();
     let room = LevelMeter::new(room, LEVEL_WINDOW, move |db| {
@@ -287,8 +307,26 @@ pub async fn start_in_person(app: &AppHandle) -> Result<Meeting, String> {
     let _ = started.set(meeting.id.clone());
     *active = Some(ActiveMeeting { meeting: meeting.clone(), pipeline: recording.pipeline });
     drop(active);
+    watch_storage(app.clone(), meeting.id.clone(), watch);
     let _ = app.emit(ACTIVE_MEETING_EVENT, Some(&meeting));
     Ok(meeting)
+}
+
+/// Reads the free storage every few seconds while Meeting `meeting_id` records, and tells the Live view when it runs
+/// low or recovers.
+#[cfg(target_os = "android")]
+fn watch_storage(app: AppHandle, meeting_id: String, watch: Arc<Mutex<tiro_core::capture_watch::CaptureWatch>>) {
+    std::thread::spawn(move || loop {
+        let state = app.state::<AppState>();
+        if !state.active.lock().unwrap().as_ref().is_some_and(|a| a.meeting.id == meeting_id) {
+            return;
+        }
+        if let Some(status) = android::free_bytes(&app).and_then(|free| watch.lock().unwrap().free_bytes(free)) {
+            tracing::info!("recording: {status:?}");
+            let _ = app.emit(CAPTURE_STATUS_EVENT, status);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    });
 }
 
 /// The room audio ended while the Meeting was still recording: Stop was tapped in the notification, or the

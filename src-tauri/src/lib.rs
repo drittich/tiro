@@ -207,6 +207,14 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         commands::start_recording,
         commands::recording_permission_reason,
+        #[cfg(target_os = "android")]
+        commands::microphone_denied,
+        #[cfg(target_os = "android")]
+        commands::open_app_settings,
+        #[cfg(target_os = "android")]
+        commands::battery_exempt,
+        #[cfg(target_os = "android")]
+        commands::request_battery_exemption,
         commands::take_tile_start,
         commands::tile_started,
         commands::stop_recording,

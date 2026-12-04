@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Asking, with one tap, not to be stopped by battery optimisation during a long Meeting. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Routing a chosen Bluetooth headset mic to the recording (setCommunicationDevice). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 

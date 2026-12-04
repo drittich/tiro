@@ -16,6 +16,10 @@ pub enum CaptureEvent {
     /// disconnected mid-Meeting.
     #[serde(rename_all = "camelCase")]
     FellBack { device: String, cause: FallbackCause },
+    /// The OS silenced the microphone (an incoming phone call took it); silence is recorded until [`Self::Resumed`].
+    Paused,
+    /// The OS gave the microphone back.
+    Resumed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -26,16 +30,18 @@ pub enum FallbackCause {
 }
 
 impl CaptureEvent {
-    /// What the Live view says about it while the Meeting records.
-    pub fn notice(&self) -> String {
-        match self {
+    /// What the Live view says about it while the Meeting records. Pausing is shown as the recording's
+    /// `CaptureStatus` instead, so it has none.
+    pub fn notice(&self) -> Option<String> {
+        Some(match self {
             Self::FellBack { device, cause: FallbackCause::Disconnected } => {
                 format!("{device} disconnected, so recording continues on the phone's microphones.")
             }
             Self::FellBack { device, cause: FallbackCause::NotConnected } => {
                 format!("{device} isn't connected, so Tiro is recording with the phone's microphones.")
             }
-        }
+            Self::Paused | Self::Resumed => return None,
+        })
     }
 }
 
@@ -60,12 +66,18 @@ mod tests {
     #[test]
     fn a_headset_mic_that_disconnects_mid_meeting_says_recording_continues_on_the_phone() {
         let fell_back = event(r#"{"kind":"fellBack","device":"Jabra Evolve2","cause":"disconnected"}"#);
-        assert_eq!(fell_back.notice(), "Jabra Evolve2 disconnected, so recording continues on the phone's microphones.");
+        assert_eq!(fell_back.notice().unwrap(), "Jabra Evolve2 disconnected, so recording continues on the phone's microphones.");
     }
 
     #[test]
     fn a_headset_mic_missing_at_start_says_the_phone_records() {
         let fell_back = event(r#"{"kind":"fellBack","device":"Lapel mic","cause":"notConnected"}"#);
-        assert_eq!(fell_back.notice(), "Lapel mic isn't connected, so Tiro is recording with the phone's microphones.");
+        assert_eq!(fell_back.notice().unwrap(), "Lapel mic isn't connected, so Tiro is recording with the phone's microphones.");
+    }
+
+    #[test]
+    fn the_os_silencing_the_microphone_and_giving_it_back_are_read_as_paused_and_resumed() {
+        assert_eq!(event(r#"{"kind":"paused"}"#), CaptureEvent::Paused);
+        assert_eq!(event(r#"{"kind":"resumed"}"#), CaptureEvent::Resumed);
     }
 }

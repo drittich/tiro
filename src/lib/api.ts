@@ -361,6 +361,14 @@ export interface Microphone {
   description: string;
 }
 
+/** Matches `CaptureStatus` in crates/core/src/capture_watch.rs. */
+export interface CaptureStatus {
+  /** The OS silences the microphone (a phone call, say); silence is recorded meanwhile. */
+  paused: boolean;
+  /** The warning while free storage is low. */
+  lowStorage: string | null;
+}
+
 /** A headset mic connected to the phone. Matches `InputDevice` in src-tauri/src/phone_mic.rs. */
 export interface InputDevice {
   /** Its kind and product name (`bluetooth:Jabra Evolve2`), saved as `phoneMic`. */
@@ -372,6 +380,14 @@ export const api = {
   startRecording: () => invoke<Meeting>("start_recording"),
   /** Why Start is about to ask for permissions, until the microphone is allowed; always null on the desktop. */
   recordingPermissionReason: () => invoke<string | null>("recording_permission_reason"),
+  /** Phone only: whether the microphone was refused, so only Android Settings can allow it. */
+  microphoneDenied: () => invoke<boolean>("microphone_denied"),
+  /** Phone only: opens Tiro's page in Android Settings. */
+  openAppSettings: () => invoke<void>("open_app_settings"),
+  /** Phone only: whether Android exempts Tiro from battery optimisation. */
+  batteryExempt: () => invoke<boolean>("battery_exempt"),
+  /** Phone only: asks Android to exempt Tiro from battery optimisation; whether it now is. */
+  requestBatteryExemption: () => invoke<boolean>("request_battery_exemption"),
   /** Whether a Quick Settings tile tap is waiting to start a Meeting (phone only); asking takes it. */
   takeTileStart: () => invoke<boolean>("take_tile_start"),
   /** The Meeting the tile asked for records: Tiro goes back to the background if the tap opened it. */
@@ -495,6 +511,8 @@ export const EVENTS = {
   localModels: "local-models",
   /** Payload: the microphone's level in dBFS, a few times a second while the phone records. */
   inputLevel: "input-level",
+  /** Payload: `CaptureStatus`, when the phone's recording pauses or resumes, or free storage runs low or recovers. */
+  captureStatus: "capture-status",
   /** The Quick Settings tile was tapped to start a Meeting; take it with `api.takeTileStart`. */
   tileStart: "tile-start",
   /** Payload: why the phone is recording with its own microphones rather than the chosen headset mic. */

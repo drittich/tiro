@@ -1,9 +1,20 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, EVENTS, type JobEvent, type Meeting, type PipelineEvent, type ScreenshotsEvent, type Segment } from "./api";
+import {
+  api,
+  EVENTS,
+  type CaptureStatus,
+  type JobEvent,
+  type Meeting,
+  type PipelineEvent,
+  type ScreenshotsEvent,
+  type Segment,
+} from "./api";
 import { answerTile } from "./tile";
 
 /** Tiro runs on the phone (Android), which records in-person Meetings as one Room Track. */
 export const onPhone = /Android/i.test(navigator.userAgent);
+
+const RECORDING_NORMALLY: CaptureStatus = { paused: false, lowStorage: null };
 
 /** The Meeting shown in the Live view and its Transcript so far. */
 class LiveState {
@@ -23,6 +34,14 @@ class LiveState {
   inputNotice = $state<string | null>(null);
   /** Why Start will ask for permissions, until the microphone is allowed (phone only). */
   permissionReason = $state<string | null>(null);
+  /** The microphone was refused, so only Android Settings can allow it (phone only). */
+  microphoneDenied = $state(false);
+  /** Paused while the OS silences the microphone, and the low-storage warning (phone only). */
+  capture = $state<CaptureStatus>(RECORDING_NORMALLY);
+  /** Android may stop a long Meeting to save battery, and the user hasn't said not now since Tiro started (phone
+   * only). */
+  askBattery = $state(false);
+  private batteryDeclined = false;
   /** The last word from screenshot capture. It can arrive before the Meeting it is about is shown here. */
   private screenshots = $state<ScreenshotsEvent | null>(null);
 
@@ -40,9 +59,16 @@ class LiveState {
       await listen<number>(EVENTS.inputLevel, (e) => {
         if (this.recording) this.level = e.payload;
       });
+      await listen<CaptureStatus>(EVENTS.captureStatus, (e) => {
+        if (this.recording) this.capture = e.payload;
+      });
+      await this.checkPhone();
+      // Back from Android Settings or the battery dialog, what was allowed there shows at once.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") this.checkPhone();
+      });
       // Can arrive before the Meeting it is about is shown, so it is cleared on Start and Stop rather than by `show`.
       await listen<string>(EVENTS.captureNotice, (e) => (this.inputNotice = e.payload));
-      this.permissionReason = await api.recordingPermissionReason().catch(() => null);
       await listen(EVENTS.tileStart, () => this.answerTile());
     }
     const current = await api.activeMeeting();
@@ -73,8 +99,42 @@ class LiveState {
       this.error = String(e);
     } finally {
       this.busy = false;
-      if (onPhone) this.permissionReason = await api.recordingPermissionReason().catch(() => null);
+      if (onPhone) {
+        await this.checkPhone();
+        // The refusal is shown with a way to Android Settings instead.
+        if (this.microphoneDenied) this.error = null;
+      }
     }
+  }
+
+  /** Rereads what the phone allows: the microphone, and running without battery optimisation. */
+  private async checkPhone() {
+    this.permissionReason = await api.recordingPermissionReason().catch(() => null);
+    this.microphoneDenied = await api.microphoneDenied().catch(() => false);
+    const exempt = await api.batteryExempt().catch(() => true);
+    this.askBattery = !exempt && !this.batteryDeclined;
+  }
+
+  async openAppSettings() {
+    try {
+      await api.openAppSettings();
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  async requestBatteryExemption() {
+    try {
+      this.askBattery = !(await api.requestBatteryExemption());
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  /** Not asked again until Tiro next starts. */
+  batteryNotNow() {
+    this.batteryDeclined = true;
+    this.askBattery = false;
   }
 
   /** Renames the Meeting shown, so its Summary keeps the name. Blank keeps the current title. */
@@ -105,6 +165,7 @@ class LiveState {
     this.summaryReady = false;
     this.waiting = 0;
     this.level = null;
+    this.capture = RECORDING_NORMALLY;
     this.segments = await api.transcript(meeting.id);
   }
 
@@ -115,6 +176,7 @@ class LiveState {
     } else {
       this.recording = false;
       this.level = null;
+      this.capture = RECORDING_NORMALLY;
       this.inputNotice = null;
       if (this.meeting) this.notice = "Stopped. Transcribing the last Chunks…";
     }
