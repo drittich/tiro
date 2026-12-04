@@ -422,6 +422,13 @@ export const api = {
    */
   exportMeeting: (meetingId: string, path: string, screenshots: ScreenshotsMode | null, summaryOnly = false) =>
     invoke<string>("export_meeting", { meetingId, path, screenshots, summaryOnly }),
+  /** Phone only: sends the Markdown export, as `<title>.md` without Screenshots, through Android's share sheet. */
+  shareExport: (meetingId: string, summaryOnly = false) => invoke<void>("share_export", { meetingId, summaryOnly }),
+  /**
+   * Phone only: saves the Markdown export through the system "save as" picker. Returns the saved file's name, or
+   * null when the user cancelled.
+   */
+  saveExport: (meetingId: string, summaryOnly = false) => invoke<string | null>("save_export", { meetingId, summaryOnly }),
   /** The contents of notes.md; empty when there are none. */
   notes: (meetingId: string) => invoke<string>("notes", { meetingId }),
   saveNotes: (meetingId: string, notes: string) => invoke<void>("save_notes", { meetingId, notes }),

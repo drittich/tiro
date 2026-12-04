@@ -24,6 +24,7 @@
   import { renderMarkdown } from "./markdown";
   import NotesEditor from "./NotesEditor.svelte";
   import { layout } from "./layout.svelte";
+  import { onPhone } from "./live.svelte";
   import { meetingLength } from "./meetings";
   import NotesSplit from "./NotesSplit.svelte";
   import ScreenshotViewer from "./ScreenshotViewer.svelte";
@@ -414,6 +415,26 @@
     }
   }
 
+  /** The phone's export: the share sheet or the system "save as" picker, with no Screenshots to ask about. */
+  async function shareExport(summaryOnly: boolean) {
+    message = null;
+    try {
+      await api.shareExport(meeting.id, summaryOnly);
+    } catch (e) {
+      message = { ok: false, text: String(e) };
+    }
+  }
+
+  async function saveExportAs(summaryOnly: boolean) {
+    message = null;
+    try {
+      const name = await api.saveExport(meeting.id, summaryOnly);
+      if (name) message = { ok: true, text: `Saved ${name}` };
+    } catch (e) {
+      message = { ok: false, text: String(e) };
+    }
+  }
+
   function showMenu(name: "export" | "more") {
     openMenu = name;
     tick().then(() => menuItems()[0]?.focus());
@@ -548,8 +569,15 @@
         </button>
         {#if openMenu === "export"}
           <div class="menu" role="menu" aria-label="Export" tabindex="-1" bind:this={menu} onkeydown={onMenuKey} onfocusout={onMenuFocusOut}>
-            <button role="menuitem" onclick={() => pick(exportMarkdown)}>Export everything…</button>
-            <button role="menuitem" onclick={() => pick(exportSummary)}>Export summary only…</button>
+            {#if onPhone}
+              <button role="menuitem" onclick={() => pick(() => shareExport(false))}>Share everything…</button>
+              <button role="menuitem" onclick={() => pick(() => shareExport(true))}>Share summary only…</button>
+              <button role="menuitem" onclick={() => pick(() => saveExportAs(false))}>Save everything as…</button>
+              <button role="menuitem" onclick={() => pick(() => saveExportAs(true))}>Save summary only as…</button>
+            {:else}
+              <button role="menuitem" onclick={() => pick(exportMarkdown)}>Export everything…</button>
+              <button role="menuitem" onclick={() => pick(exportSummary)}>Export summary only…</button>
+            {/if}
           </div>
         {/if}
       </div>
