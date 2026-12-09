@@ -11,3 +11,4 @@ license = "MIT"
 [patch.crates-io]
 tray-icon = { path = "vendor/tray-icon" }
 libappindicator = { path = "vendor/libappindicator" }
+whisper-rs-sys = { path = "vendor/whisper-rs-sys" }

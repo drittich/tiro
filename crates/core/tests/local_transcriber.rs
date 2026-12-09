@@ -57,3 +57,19 @@ async fn a_chunk_is_transcribed_into_timed_words_on_the_best_device() {
     let again = transcriber.transcribe(&chunk(dir.path(), "you-62s.wav", 40.0, 50.0)).await;
     assert!(!again.result.unwrap().is_empty());
 }
+
+/// whisper.cpp's last decode window of this Chunk is too short for DTW's median filter; unpatched, it asserts and
+/// aborts the whole app (ticket 47). Same model setup as above.
+#[tokio::test]
+#[ignore = "needs a downloaded model; slow without a GPU"]
+async fn a_chunk_ending_in_a_sliver_of_a_window_is_transcribed_instead_of_aborting() {
+    let model_path = PathBuf::from(std::env::var("TIRO_TEST_MODEL").expect("TIRO_TEST_MODEL names a model file"));
+    let model = if model_path.to_string_lossy().contains("turbo") { LocalModel::LargeV3Turbo } else { LocalModel::LargeV3 };
+    let dir = tempfile::tempdir().unwrap();
+    let audio = chunk(dir.path(), "others-62s.wav", 4.0, 34.12);
+
+    let words = LocalTranscriber::new(model, model_path).transcribe(&audio).await.result.unwrap();
+
+    assert!(!words.is_empty());
+    assert!(words.iter().all(|w| w.start >= 0.0 && w.start <= w.end && w.end <= audio.duration + 1e-6), "{words:?}");
+}
